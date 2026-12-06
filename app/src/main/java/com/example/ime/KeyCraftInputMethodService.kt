@@ -5,15 +5,16 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -31,7 +32,12 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.example.R
 import com.example.api.ServerApiException
 import com.example.data.KeyCraftContainer
 import com.example.data.local.KeyboardPreferences
@@ -71,13 +77,13 @@ private val LONG_PRESS_MAP: Map<String, String> = mapOf(
 )
 
 /**
- * KeyCraft AI System Keyboard (IME) — Matched to Pixel Emulator Gboard geometry:
- * - Seamless 42dp top utility bar (Clipboard, Cursor D-Pad, Snippets, One-Handed, Switcher, AI)
- * - Exact 10-unit key grid: 43dp key height + 9dp vertical gap (52dp row pitch)
- * - Exact 0.5-key stagger on Row 2 (a..l) and 1.5f Shift / 7×1.0f / 1.5f Backspace on Row 3
- * - Gboard bottom row: ?123 (1.5) | , (1.0) | ☺ Emoji (1.0) | Space (4.0) | . (1.0) | Pill Action (1.5)
+ * KeyCraft AI System Keyboard (IME) — Pixel-exact Gboard layout & KeyCraft Studio visual polish:
+ * - GboardKeyRowView 10.0-unit virtual grid: every letter key across Rows 1, 2, 3 has identical width
+ * - Crisp Material vector drawables (no raw emojis or broken Unicode arrows on Shift/Backspace/Enter/Toolbar)
+ * - Exact Gboard bottom row: ?123 (1.5) | , (1.0) | Emoji (1.0) | Space (4.0) | . (1.0) | Action (1.5)
  * - Dedicated 1234 Numpad deck + ?123 / =\< Symbols decks
  * - Zero-jump Emoji, Clipboard, Cursor Edit & Snippets panels matching exact QWERTY height
+ * - Seamless IME window navigation bar color & edge-to-edge inset handling
  */
 class KeyCraftInputMethodService : InputMethodService() {
 
@@ -96,6 +102,7 @@ class KeyCraftInputMethodService : InputMethodService() {
     private var lastShiftTapTime = 0L
     private var lastSpaceTapTime = 0L
     private var selectedEmojiCategoryIdx = 0
+    private var bottomSystemInsetPx = 0
 
     private var keyboardMode = KeyboardMode.QWERTY
     private var aiTrayMode = AiTrayMode.NONE
@@ -110,7 +117,7 @@ class KeyCraftInputMethodService : InputMethodService() {
         captureCurrentClipboard()
     }
 
-    private var rootFrame: FrameLayout? = null
+    private var rootLayout: ImeRootLayout? = null
     private lateinit var photoBgView: ImageView
     private lateinit var photoDimView: View
     private lateinit var contentColumn: LinearLayout
@@ -124,7 +131,8 @@ class KeyCraftInputMethodService : InputMethodService() {
     private lateinit var keyDeckContainer: LinearLayout
 
     private val letterKeyViews = mutableListOf<Pair<TextView, String>>()
-    private var shiftKeyView: TextView? = null
+    private var shiftKeyContainer: FrameLayout? = null
+    private var shiftIconView: ImageView? = null
 
     private var isBackspaceHeld = false
     private val backspaceRepeatRunnable = object : Runnable {
@@ -169,7 +177,7 @@ class KeyCraftInputMethodService : InputMethodService() {
 
                         currentPrefs = prefs
                         activeTheme = KeyboardThemePreset.fromId(prefs.themeId)
-                        if (visualChanged && rootFrame != null) {
+                        if (visualChanged && rootLayout != null) {
                             rebuildAllVisuals()
                         }
                     }
@@ -178,6 +186,8 @@ class KeyCraftInputMethodService : InputMethodService() {
             }
         }
     }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
@@ -204,44 +214,45 @@ class KeyCraftInputMethodService : InputMethodService() {
             readTextBeforeCursor(4).isEmpty()
 
         captureCurrentClipboard()
-        if (rootFrame != null) {
+        applyImeWindowStyling()
+        if (rootLayout != null) {
             rebuildToolbar()
             renderKeyDeck()
         }
     }
 
     override fun onCreateInputView(): View {
-        val frame = FrameLayout(this)
-        rootFrame = frame
+        val root = ImeRootLayout(this)
+        rootLayout = root
 
         photoBgView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
         }
-        frame.addView(photoBgView)
+        root.backgroundLayer = photoBgView
+        root.addView(photoBgView)
 
         photoDimView = View(this).apply {
             visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
         }
-        frame.addView(photoDimView)
+        root.scrimLayer = photoDimView
+        root.addView(photoDimView)
 
         contentColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(8))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT
-            )
         }
-        frame.addView(contentColumn)
+        root.contentLayer = contentColumn
+        root.addView(contentColumn)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            if (navBottom != bottomSystemInsetPx) {
+                bottomSystemInsetPx = navBottom
+                contentColumn.setPadding(0, 0, 0, dp(8) + bottomSystemInsetPx)
+            }
+            insets
+        }
 
         // 1. Live AI Result Preview Card (collapsible above toolbar)
         resultContainer = LinearLayout(this).apply {
@@ -293,14 +304,14 @@ class KeyCraftInputMethodService : InputMethodService() {
         resultContainer.addView(resultActionsRow)
         contentColumn.addView(resultContainer)
 
-        // 2. Seamless Gboard-height (42dp) Top Utility Strip
+        // 2. Sleek Top Utility Strip (46dp matching in-app Studio keyboard & Pixel Gboard)
         toolbarRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), 0, dp(6), 0)
+            setPadding(dp(6), dp(5), dp(6), dp(5))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(42)
+                dp(46)
             )
         }
         contentColumn.addView(toolbarRow)
@@ -318,7 +329,7 @@ class KeyCraftInputMethodService : InputMethodService() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                setMargins(dp(3), dp(3), dp(3), dp(2))
+                setMargins(dp(4), dp(4), dp(4), dp(2))
             }
         }
         contentColumn.addView(aiPanelContainer)
@@ -327,7 +338,7 @@ class KeyCraftInputMethodService : InputMethodService() {
         deckWrapperRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(3), dp(4), dp(3), 0)
+            setPadding(dp(3), dp(5), dp(3), 0)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -339,8 +350,20 @@ class KeyCraftInputMethodService : InputMethodService() {
         }
         contentColumn.addView(deckWrapperRow)
 
+        applyImeWindowStyling()
         rebuildAllVisuals()
-        return frame
+        return root
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyImeWindowStyling() {
+        val imeWindow = window?.window ?: return
+        try {
+            imeWindow.navigationBarColor = activeTheme.boardBg.toArgb()
+            val decor = imeWindow.decorView
+            WindowInsetsControllerCompat(imeWindow, decor).isAppearanceLightNavigationBars = !activeTheme.isDark
+        } catch (_: Exception) {
+        }
     }
 
     // ==================== GBOARD GEOMETRY & STYLING HELPERS ====================
@@ -371,27 +394,28 @@ class KeyCraftInputMethodService : InputMethodService() {
     private fun activeKeyShape(): KeyShapeStyle = KeyShapeStyle.fromId(currentPrefs.keyShapeStyle)
 
     private fun scaledKeyHeightDp(baseDp: Int = 43): Int =
-        (baseDp * currentPrefs.keyboardHeightScale).roundToInt().coerceIn(32, 62)
+        (baseDp * currentPrefs.keyboardHeightScale).roundToInt().coerceIn(34, 62)
 
     private fun scaledNumberRowHeightDp(): Int =
         (36 * currentPrefs.keyboardHeightScale).roundToInt().coerceIn(28, 50)
 
     private fun scaledTextSp(baseSp: Float): Float =
-        (baseSp * currentPrefs.keyFontScale).coerceIn(10f, 27f)
+        (baseSp * currentPrefs.keyFontScale).coerceIn(10f, 26f)
 
     /**
      * Exact total height (in dp) of the QWERTY key deck so that Emoji, Clipboard,
-     * Text Edit, and Snippets decks match Gboard's exact zero-jump height!
+     * Text Edit, Numpad, and Snippets decks match Gboard's exact zero-jump height.
      */
     private fun exactDeckHeightDp(): Int {
-        val mainRowPitch = scaledKeyHeightDp(43) + 9 // 43dp key + 4.5dp top + 4.5dp bottom = 52dp
+        val mainRowPitch = scaledKeyHeightDp(43) + 8 // 43dp key + 4dp top + 4dp bottom = 51dp
         val numRowPitch = if (currentPrefs.showNumberRow) scaledNumberRowHeightDp() + 6 else 0
         return numRowPitch + (mainRowPitch * 4)
     }
 
     private fun rebuildAllVisuals() {
-        val root = rootFrame ?: return
+        val root = rootLayout ?: return
         root.setBackgroundColor(activeTheme.boardBg.toArgb())
+        applyImeWindowStyling()
 
         if (currentPrefs.hasActivePhotoTheme) {
             if (loadedPhotoStamp != currentPrefs.photoBackgroundUpdatedAt || activePhotoBitmap == null) {
@@ -419,7 +443,7 @@ class KeyCraftInputMethodService : InputMethodService() {
         val keyTxt = effectiveKeyTextColor()
 
         resultContainer.background = makeCardBg(
-            fillColor = applyAlpha(activeTheme.toolbarBg.toArgb(), 0.94f),
+            fillColor = applyAlpha(activeTheme.toolbarBg.toArgb(), 0.96f),
             strokeColor = accent,
             radiusDp = 14
         )
@@ -427,10 +451,10 @@ class KeyCraftInputMethodService : InputMethodService() {
         resultTextView.setTextColor(keyTxt)
 
         toolbarRow.setBackgroundColor(
-            if (currentPrefs.hasActivePhotoTheme) applyAlpha(activeTheme.toolbarBg.toArgb(), 0.55f)
-            else activeTheme.boardBg.toArgb()
+            if (currentPrefs.hasActivePhotoTheme) applyAlpha(activeTheme.toolbarBg.toArgb(), 0.62f)
+            else activeTheme.toolbarBg.toArgb()
         )
-        toolbarDivider.setBackgroundColor(applyAlpha(activeTheme.keyBorder.toArgb(), 0.35f))
+        toolbarDivider.setBackgroundColor(applyAlpha(activeTheme.keyBorder.toArgb(), 0.55f))
 
         rebuildToolbar()
         renderAiTray()
@@ -462,9 +486,10 @@ class KeyCraftInputMethodService : InputMethodService() {
             addView(TextView(this@KeyCraftInputMethodService).apply {
                 text = "⤢"
                 gravity = Gravity.CENTER
+                includeFontPadding = false
                 setTextColor(txt)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                background = makeCardBg(applyAlpha(accent, 0.28f), accent, 20)
+                background = makeCardBg(applyAlpha(accent, 0.25f), accent, 20)
                 layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { bottomMargin = dp(10) }
                 setOnClickListener {
                     triggerKeyFeedback(it)
@@ -478,9 +503,14 @@ class KeyCraftInputMethodService : InputMethodService() {
             addView(TextView(this@KeyCraftInputMethodService).apply {
                 text = if (isDockedRight) "◀" else "▶"
                 gravity = Gravity.CENTER
+                includeFontPadding = false
                 setTextColor(txt)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                background = makeCardBg(applyAlpha(activeTheme.keySpecialBg.toArgb(), 0.75f), Color.TRANSPARENT, 20)
+                background = makeCardBg(
+                    applyAlpha(activeTheme.keySpecialBg.toArgb(), 0.85f),
+                    applyAlpha(activeTheme.keyBorder.toArgb(), 0.55f),
+                    20
+                )
                 layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
                 setOnClickListener {
                     triggerKeyFeedback(it)
@@ -494,6 +524,8 @@ class KeyCraftInputMethodService : InputMethodService() {
         }
     }
 
+    // ==================== CRISP MATERIAL TOP TOOLBAR ====================
+
     private fun rebuildToolbar() {
         toolbarRow.removeAllViews()
 
@@ -503,29 +535,28 @@ class KeyCraftInputMethodService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         }
 
-        // Gboard-style clean evenly distributed toolbar icons
-        toolsRow.addView(makeToolbarIconBtn("😀", active = keyboardMode == KeyboardMode.EMOJI) {
+        toolsRow.addView(makeToolbarIconBtn(R.drawable.ic_ime_emoji, "Emoji", keyboardMode == KeyboardMode.EMOJI) {
             keyboardMode = if (keyboardMode == KeyboardMode.EMOJI) KeyboardMode.QWERTY else KeyboardMode.EMOJI
             rebuildToolbar()
             renderKeyDeck()
         })
-        toolsRow.addView(makeToolbarIconBtn("📋", active = keyboardMode == KeyboardMode.CLIPBOARD) {
+        toolsRow.addView(makeToolbarIconBtn(R.drawable.ic_ime_clipboard, "Clipboard", keyboardMode == KeyboardMode.CLIPBOARD) {
             captureCurrentClipboard()
             keyboardMode = if (keyboardMode == KeyboardMode.CLIPBOARD) KeyboardMode.QWERTY else KeyboardMode.CLIPBOARD
             rebuildToolbar()
             renderKeyDeck()
         })
-        toolsRow.addView(makeToolbarIconBtn("↔", active = keyboardMode == KeyboardMode.TEXT_EDIT) {
+        toolsRow.addView(makeToolbarIconBtn(R.drawable.ic_ime_cursor, "Cursor edit", keyboardMode == KeyboardMode.TEXT_EDIT) {
             keyboardMode = if (keyboardMode == KeyboardMode.TEXT_EDIT) KeyboardMode.QWERTY else KeyboardMode.TEXT_EDIT
             rebuildToolbar()
             renderKeyDeck()
         })
-        toolsRow.addView(makeToolbarIconBtn("🔖", active = keyboardMode == KeyboardMode.SNIPPETS) {
+        toolsRow.addView(makeToolbarIconBtn(R.drawable.ic_ime_snippets, "Snippets", keyboardMode == KeyboardMode.SNIPPETS) {
             keyboardMode = if (keyboardMode == KeyboardMode.SNIPPETS) KeyboardMode.QWERTY else KeyboardMode.SNIPPETS
             rebuildToolbar()
             renderKeyDeck()
         })
-        toolsRow.addView(makeToolbarIconBtn("✋", active = currentPrefs.oneHandedMode != "off") {
+        toolsRow.addView(makeToolbarIconBtn(R.drawable.ic_ime_onehanded, "One-handed", currentPrefs.oneHandedMode != "off") {
             val next = when (currentPrefs.oneHandedMode) {
                 "off" -> "right"
                 "right" -> "left"
@@ -536,30 +567,29 @@ class KeyCraftInputMethodService : InputMethodService() {
                     .preferences.setOneHandedMode(next)
             }
         })
-        toolsRow.addView(makeToolbarIconBtn("🌐", active = false) {
+        toolsRow.addView(makeToolbarIconBtn(R.drawable.ic_ime_globe, "Switch keyboard", false) {
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showInputMethodPicker()
         })
 
         toolbarRow.addView(toolsRow)
 
-        // Prominent Top-Right AI Pill Button
-        val aiToggleButton = TextView(this).apply {
-            text = if (aiTrayMode == AiTrayMode.NONE) "✨ AI" else "✕ AI"
+        // Prominent Top-Right AI Pill Button (matches in-app Compose keyboard!)
+        val aiOpen = aiTrayMode != AiTrayMode.NONE
+        val aiToggleButton = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.DEFAULT_BOLD
             background = makeGradientPill(
                 startColor = effectiveAccentColor(),
                 endColor = activeTheme.aiAccentEnd.toArgb(),
-                radiusDp = 16
+                radiusDp = 14,
+                strokeColor = if (aiOpen) applyAlpha(Color.WHITE, 0.85f) else Color.TRANSPARENT
             )
-            setPadding(dp(13), dp(6), dp(13), dp(6))
+            setPadding(dp(12), 0, dp(12), 0)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(32)
-            ).apply { leftMargin = dp(4) }
+                dp(34)
+            ).apply { leftMargin = dp(6) }
             setOnClickListener {
                 triggerKeyFeedback(it)
                 aiTrayMode = if (aiTrayMode == AiTrayMode.NONE) AiTrayMode.ACTIONS else AiTrayMode.NONE
@@ -567,13 +597,31 @@ class KeyCraftInputMethodService : InputMethodService() {
                 renderAiTray()
             }
         }
+
+        aiToggleButton.addView(ImageView(this).apply {
+            setImageResource(if (aiOpen) R.drawable.ic_ime_close else R.drawable.ic_ime_sparkle)
+            setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                rightMargin = dp(4)
+            }
+        })
+        aiToggleButton.addView(TextView(this).apply {
+            text = if (aiOpen) "Close" else "AI"
+            includeFontPadding = false
+            maxLines = 1
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        })
         toolbarRow.addView(aiToggleButton)
     }
 
     private fun renderKeyDeck() {
         keyDeckContainer.removeAllViews()
         letterKeyViews.clear()
-        shiftKeyView = null
+        shiftKeyContainer = null
+        shiftIconView = null
 
         when (keyboardMode) {
             KeyboardMode.QWERTY -> buildQwertyDeck()
@@ -587,7 +635,7 @@ class KeyCraftInputMethodService : InputMethodService() {
         }
     }
 
-    // ==================== EXACT GBOARD QWERTY DECK ====================
+    // ==================== PIXEL-EXACT 10-UNIT GBOARD QWERTY DECK ====================
 
     private fun buildQwertyDeck() {
         val mainKeyH = scaledKeyHeightDp(43)
@@ -598,39 +646,39 @@ class KeyCraftInputMethodService : InputMethodService() {
                 buildCharacterRow(
                     keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
                     keyHeightDp = scaledNumberRowHeightDp(),
-                    rowVerticalMarginDp = 3,
+                    verticalPadDp = 3,
                     isNumberRow = true,
                     staggerHalfKey = false
                 )
             )
         }
 
-        // Row 1: q w e r t y u i o p (10 × 1.0f = 10.0f)
+        // Row 1: q w e r t y u i o p (units 0..10)
         keyDeckContainer.addView(
             buildCharacterRow(
                 keys = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
                 keyHeightDp = mainKeyH,
-                rowVerticalMarginDp = 4,
+                verticalPadDp = 4,
                 isNumberRow = false,
                 staggerHalfKey = false
             )
         )
 
-        // Row 2: [0.5f spacer] a s d f g h j k l [0.5f spacer] = 10.0f exact Gboard stagger
+        // Row 2: a s d f g h j k l (units 0.5..9.5 — exact same key width as Row 1!)
         keyDeckContainer.addView(
             buildCharacterRow(
                 keys = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
                 keyHeightDp = mainKeyH,
-                rowVerticalMarginDp = 4,
+                verticalPadDp = 4,
                 isNumberRow = false,
                 staggerHalfKey = true
             )
         )
 
-        // Row 3: ⇧ (1.5f) + z..m (7 × 1.0f) + ⌫ (1.5f) = 10.0f
+        // Row 3: Shift [0..1.5] + z..m [1.5..8.5] + Backspace [8.5..10.0]
         keyDeckContainer.addView(buildQwertyThirdRow(mainKeyH))
 
-        // Row 4: ?123 (1.5f) + , (1.0f) + ☺ (1.0f) + Space (4.0f) + . (1.0f) + Action (1.5f) = 10.0f
+        // Row 4: ?123 [0..1.5] + , [1.5..2.5] + Emoji [2.5..3.5] + Space [3.5..7.5] + . [7.5..8.5] + Action [8.5..10.0]
         keyDeckContainer.addView(
             buildGboardBottomRow(
                 leftSwitchLabel = "?123",
@@ -641,25 +689,15 @@ class KeyCraftInputMethodService : InputMethodService() {
         )
     }
 
-    private fun buildQwertyThirdRow(keyHeightDp: Int): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(4))
-        }
+    private fun buildQwertyThirdRow(keyHeightDp: Int): GboardKeyRowView {
+        val row = makeKeyRow(keyHeightDp, verticalPadDp = 4)
 
-        val shiftLabel = when {
-            isCapsLock -> "⇪"
-            isShifted -> "⬆"
-            else -> "⇧"
-        }
-        val shiftBtn = createKeyView(
-            label = shiftLabel,
-            weight = 1.5f,
-            keyHeightDp = keyHeightDp,
+        val (shiftContainer, shiftIcon) = createIconKeyView(
+            iconRes = currentShiftIconRes(),
             isSpecial = true,
             isHighlighted = isShifted || isCapsLock,
-            extraRightMarginDp = 3
+            iconSizeDp = 20,
+            contentDesc = "Shift"
         ) {
             val now = System.currentTimeMillis()
             if (isCapsLock) {
@@ -674,23 +712,21 @@ class KeyCraftInputMethodService : InputMethodService() {
             lastShiftTapTime = now
             refreshLetterCase()
         }
-        shiftKeyView = shiftBtn
-        row.addView(shiftBtn)
+        shiftKeyContainer = shiftContainer
+        shiftIconView = shiftIcon
+        row.addKey(shiftContainer, startUnit = 0f, spanUnits = 1.5f, extraRightInsetPx = dp(2))
 
-        listOf("z", "x", "c", "v", "b", "n", "m").forEach { key ->
+        listOf("z", "x", "c", "v", "b", "n", "m").forEachIndexed { idx, key ->
             val display = if (isShifted || isCapsLock) key.uppercase() else key
             val hint = if (currentPrefs.longPressSymbols) LONG_PRESS_MAP[key] else null
-            val keyFrame = createLetterKeyWithHint(
-                displayLabel = display,
-                hintLabel = hint,
-                weight = 1f,
-                keyHeightDp = keyHeightDp,
-                baseKey = key
+            row.addKey(
+                createLetterKeyWithHint(display, hint, key),
+                startUnit = 1.5f + idx.toFloat(),
+                spanUnits = 1.0f
             )
-            row.addView(keyFrame)
         }
 
-        row.addView(createBackspaceKey(weight = 1.5f, keyHeightDp = keyHeightDp, extraLeftMarginDp = 3))
+        row.addKey(createBackspaceKey(), startUnit = 8.5f, spanUnits = 1.5f, extraLeftInsetPx = dp(2))
         return row
     }
 
@@ -698,7 +734,6 @@ class KeyCraftInputMethodService : InputMethodService() {
 
     private fun buildSymbols1Deck() {
         val keyH = scaledKeyHeightDp(43)
-        // Keep vertical alignment consistent if Number Row was active
         if (currentPrefs.showNumberRow) {
             keyDeckContainer.addView(
                 buildSymbolRow(listOf("~", "`", "|", "•", "√", "π", "÷", "×", "€", "₹"), scaledNumberRowHeightDp(), 3, isSubRow = true)
@@ -707,23 +742,28 @@ class KeyCraftInputMethodService : InputMethodService() {
         keyDeckContainer.addView(buildSymbolRow(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), keyH, 4))
         keyDeckContainer.addView(buildSymbolRow(listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/"), keyH, 4))
 
-        val thirdRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(4), 0, dp(4))
+        val thirdRow = makeKeyRow(keyH, verticalPadDp = 4)
+        thirdRow.addKey(
+            createTextKeyView("=\\<", isSpecial = true, smallLabel = true) {
+                keyboardMode = KeyboardMode.SYMBOLS_2
+                renderKeyDeck()
+            },
+            startUnit = 0f,
+            spanUnits = 1.5f,
+            extraRightInsetPx = dp(2)
+        )
+        listOf("*", "\"", "'", ":", ";", "!", "?").forEachIndexed { idx, sym ->
+            thirdRow.addKey(
+                createTextKeyView(sym, isSpecial = false) {
+                    currentInputConnection?.commitText(sym, 1)
+                },
+                startUnit = 1.5f + idx.toFloat(),
+                spanUnits = 1.0f
+            )
         }
-        thirdRow.addView(createKeyView("=\\<", weight = 1.5f, keyHeightDp = keyH, isSpecial = true, extraRightMarginDp = 3) {
-            keyboardMode = KeyboardMode.SYMBOLS_2
-            renderKeyDeck()
-        })
-        listOf("*", "\"", "'", ":", ";", "!", "?").forEach { sym ->
-            thirdRow.addView(createKeyView(sym, weight = 1f, keyHeightDp = keyH, isSpecial = false) {
-                currentInputConnection?.commitText(sym, 1)
-            })
-        }
-        thirdRow.addView(createBackspaceKey(weight = 1.5f, keyHeightDp = keyH, extraLeftMarginDp = 3))
+        thirdRow.addKey(createBackspaceKey(), startUnit = 8.5f, spanUnits = 1.5f, extraLeftInsetPx = dp(2))
         keyDeckContainer.addView(thirdRow)
 
-        // Bottom row matches Gboard: ABC | , | 1234 (Numpad!) | Space | . | Action
         keyDeckContainer.addView(
             buildGboardBottomRow(
                 leftSwitchLabel = "ABC",
@@ -744,20 +784,26 @@ class KeyCraftInputMethodService : InputMethodService() {
         keyDeckContainer.addView(buildSymbolRow(listOf("~", "`", "|", "•", "√", "π", "÷", "×", "§", "Δ"), keyH, 4))
         keyDeckContainer.addView(buildSymbolRow(listOf("£", "¢", "€", "¥", "^", "°", "=", "{", "}", "\\"), keyH, 4))
 
-        val thirdRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(4), 0, dp(4))
+        val thirdRow = makeKeyRow(keyH, verticalPadDp = 4)
+        thirdRow.addKey(
+            createTextKeyView("?123", isSpecial = true, smallLabel = true) {
+                keyboardMode = KeyboardMode.SYMBOLS_1
+                renderKeyDeck()
+            },
+            startUnit = 0f,
+            spanUnits = 1.5f,
+            extraRightInsetPx = dp(2)
+        )
+        listOf("%", "©", "®", "™", "✓", "[", "]").forEachIndexed { idx, sym ->
+            thirdRow.addKey(
+                createTextKeyView(sym, isSpecial = false) {
+                    currentInputConnection?.commitText(sym, 1)
+                },
+                startUnit = 1.5f + idx.toFloat(),
+                spanUnits = 1.0f
+            )
         }
-        thirdRow.addView(createKeyView("?123", weight = 1.5f, keyHeightDp = keyH, isSpecial = true, extraRightMarginDp = 3) {
-            keyboardMode = KeyboardMode.SYMBOLS_1
-            renderKeyDeck()
-        })
-        listOf("%", "©", "®", "™", "✓", "[", "]").forEach { sym ->
-            thirdRow.addView(createKeyView(sym, weight = 1f, keyHeightDp = keyH, isSpecial = false) {
-                currentInputConnection?.commitText(sym, 1)
-            })
-        }
-        thirdRow.addView(createBackspaceKey(weight = 1.5f, keyHeightDp = keyH, extraLeftMarginDp = 3))
+        thirdRow.addKey(createBackspaceKey(), startUnit = 8.5f, spanUnits = 1.5f, extraLeftInsetPx = dp(2))
         keyDeckContainer.addView(thirdRow)
 
         keyDeckContainer.addView(
@@ -771,59 +817,83 @@ class KeyCraftInputMethodService : InputMethodService() {
     }
 
     /**
-     * Exact Gboard 4-row Calculator/Phone Numpad (1234 button on ?123 or numeric input fields).
+     * Exact Gboard 4-row Calculator/Phone Numpad (matches total QWERTY height cleanly).
      */
     private fun buildNumpadDeck() {
         val totalH = exactDeckHeightDp()
         val numRowH = ((totalH - 32) / 4).coerceIn(42, 66)
+        val totalUnits = 9.1f
 
         val rows = listOf(
             listOf("-" to true, "1" to false, "2" to false, "3" to false, "BACK" to true),
             listOf("+" to true, "4" to false, "5" to false, "6" to false, "SPACE" to true),
             listOf("*" to true, "7" to false, "8" to false, "9" to false, "#" to true)
         )
+        val spans = floatArrayOf(1.4f, 2.1f, 2.1f, 2.1f, 1.4f)
+
         rows.forEach { items ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(4), 0, dp(4))
-            }
+            val row = makeKeyRow(numRowH, verticalPadDp = 4, totalUnits = totalUnits)
+            var cursor = 0f
             items.forEachIndexed { idx, (label, isSpecial) ->
-                val weight = if (idx == 0 || idx == 4) 1.35f else 2.1f
-                when (label) {
-                    "BACK" -> row.addView(createBackspaceKey(weight = weight, keyHeightDp = numRowH))
-                    "SPACE" -> row.addView(createKeyView("␣", weight = weight, keyHeightDp = numRowH, isSpecial = true, soundType = KeySoundType.SPACE) {
+                val span = spans[idx]
+                val view: View = when (label) {
+                    "BACK" -> createBackspaceKey()
+                    "SPACE" -> createIconKeyView(
+                        iconRes = R.drawable.ic_ime_spacebar,
+                        isSpecial = true,
+                        iconSizeDp = 20,
+                        soundType = KeySoundType.SPACE,
+                        contentDesc = "Space"
+                    ) {
                         currentInputConnection?.commitText(" ", 1)
-                    })
-                    else -> row.addView(createKeyView(label, weight = weight, keyHeightDp = numRowH, isSpecial = isSpecial) {
+                    }.first
+                    else -> createTextKeyView(label, isSpecial = isSpecial) {
                         currentInputConnection?.commitText(label, 1)
-                    })
+                    }
                 }
+                row.addKey(view, startUnit = cursor, spanUnits = span)
+                cursor += span
             }
             keyDeckContainer.addView(row)
         }
 
         // Bottom row of Numpad: ABC | , | 0 | . | Action
-        val bottom = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(4), 0, dp(4))
-        }
-        bottom.addView(createKeyView("ABC", weight = 1.35f, keyHeightDp = numRowH, isSpecial = true, pillStyle = true) {
-            keyboardMode = KeyboardMode.QWERTY
-            rebuildToolbar()
-            renderKeyDeck()
-        })
-        bottom.addView(createKeyView(",", weight = 1.2f, keyHeightDp = numRowH, isSpecial = true) {
-            currentInputConnection?.commitText(",", 1)
-        })
-        bottom.addView(createKeyView("0", weight = 3.9f, keyHeightDp = numRowH, isSpecial = false) {
-            currentInputConnection?.commitText("0", 1)
-        })
-        bottom.addView(createKeyView(".", weight = 1.2f, keyHeightDp = numRowH, isSpecial = true) {
-            currentInputConnection?.commitText(".", 1)
-        })
-        bottom.addView(createGradientActionKey(label = currentActionLabel(), weight = 1.35f, keyHeightDp = numRowH) {
-            handleImeActionKey()
-        })
+        val bottom = makeKeyRow(numRowH, verticalPadDp = 4, totalUnits = totalUnits)
+        bottom.addKey(
+            createTextKeyView("ABC", isSpecial = true, smallLabel = true, pillStyle = true) {
+                keyboardMode = KeyboardMode.QWERTY
+                rebuildToolbar()
+                renderKeyDeck()
+            },
+            startUnit = 0f,
+            spanUnits = 1.4f
+        )
+        bottom.addKey(
+            createTextKeyView(",", isSpecial = true) {
+                currentInputConnection?.commitText(",", 1)
+            },
+            startUnit = 1.4f,
+            spanUnits = 1.4f
+        )
+        bottom.addKey(
+            createTextKeyView("0", isSpecial = false) {
+                currentInputConnection?.commitText("0", 1)
+            },
+            startUnit = 2.8f,
+            spanUnits = 3.5f
+        )
+        bottom.addKey(
+            createTextKeyView(".", isSpecial = true) {
+                currentInputConnection?.commitText(".", 1)
+            },
+            startUnit = 6.3f,
+            spanUnits = 1.4f
+        )
+        bottom.addKey(
+            createGradientActionKey { handleImeActionKey() },
+            startUnit = 7.7f,
+            spanUnits = 1.4f
+        )
         keyDeckContainer.addView(bottom)
     }
 
@@ -844,7 +914,7 @@ class KeyCraftInputMethodService : InputMethodService() {
             )
         }
 
-        // 1. Gboard-Style Full-Width 8-Tab Category Bar (all 8 icons visible at once with bottom underline)
+        // 1. Gboard-Style Full-Width 8-Tab Category Bar
         val catRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -868,6 +938,7 @@ class KeyCraftInputMethodService : InputMethodService() {
             tabCol.addView(TextView(this).apply {
                 text = cat.icon
                 gravity = Gravity.CENTER
+                includeFontPadding = false
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
                 alpha = if (selected) 1.0f else 0.55f
                 layoutParams = LinearLayout.LayoutParams(
@@ -878,16 +949,12 @@ class KeyCraftInputMethodService : InputMethodService() {
             })
             tabCol.addView(View(this).apply {
                 setBackgroundColor(if (selected) accent else Color.TRANSPARENT)
-                layoutParams = LinearLayout.LayoutParams(
-                    dp(24),
-                    dp(2)
-                )
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(2))
             })
             catRow.addView(tabCol)
         }
         wrapper.addView(catRow)
 
-        // Category label
         wrapper.addView(TextView(this).apply {
             text = "${activeCategory.title} (${activeCategory.emojis.size})"
             setTextColor(mutedTextColor())
@@ -898,11 +965,7 @@ class KeyCraftInputMethodService : InputMethodService() {
 
         // 2. Scrollable 8-Column Emoji Grid filling remaining exact height
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val grid = GridLayout(this).apply {
             columnCount = 8
@@ -912,12 +975,13 @@ class KeyCraftInputMethodService : InputMethodService() {
             val tv = TextView(this).apply {
                 text = emoji
                 gravity = Gravity.CENTER
+                includeFontPadding = false
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
                 setPadding(dp(2), dp(6), dp(2), dp(6))
                 background = makeKeyCapDrawable(
                     fillColor = Color.TRANSPARENT,
                     pressedColor = applyAlpha(activeTheme.keyBg.toArgb(), 0.7f),
-                    shadowColor = Color.TRANSPARENT,
+                    borderColor = Color.TRANSPARENT,
                     keyShape = KeyShapeStyle.ROUNDED
                 )
                 layoutParams = GridLayout.LayoutParams().apply {
@@ -935,12 +999,12 @@ class KeyCraftInputMethodService : InputMethodService() {
         scroll.addView(grid)
         wrapper.addView(scroll)
 
-        // 3. Bottom Bar aligned identically to QWERTY Row 4 (ABC | Space | ⌫)
+        // 3. Pixel-aligned bottom row (ABC | Space | Backspace)
         wrapper.addView(buildUtilityBottomRow())
         keyDeckContainer.addView(wrapper)
     }
 
-    // ==================== CLIPBOARD MANAGER DECK (EXACT DECK HEIGHT) ====================
+    // ==================== CLIPBOARD MANAGER DECK ====================
 
     private fun buildClipboardDeck() {
         val wrapper = LinearLayout(this).apply {
@@ -1000,6 +1064,7 @@ class KeyCraftInputMethodService : InputMethodService() {
                     setTextColor(effectiveKeyTextColor())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
                     background = makeCardBg(
                         fillColor = applyAlpha(activeTheme.keyBg.toArgb(), effectiveKeyAlpha().coerceAtLeast(0.55f)),
                         strokeColor = applyAlpha(activeTheme.keyBorder.toArgb(), 0.7f),
@@ -1036,56 +1101,46 @@ class KeyCraftInputMethodService : InputMethodService() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
 
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(3), 0, dp(3))
-        }
-        actionRow.addView(createKeyView("Select All", 1f, keyH, isSpecial = true, smallLabel = true) {
+        val actionRow = makeKeyRow(keyH, verticalPadDp = 4, totalUnits = 4f)
+        actionRow.addKey(createTextKeyView("Select All", isSpecial = true, smallLabel = true) {
             currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
-        })
-        actionRow.addView(createKeyView("Cut", 1f, keyH, isSpecial = true, smallLabel = true) {
+        }, 0f, 1f)
+        actionRow.addKey(createTextKeyView("Cut", isSpecial = true, smallLabel = true) {
             currentInputConnection?.performContextMenuAction(android.R.id.cut)
-        })
-        actionRow.addView(createKeyView("Copy", 1f, keyH, isSpecial = true, smallLabel = true) {
+        }, 1f, 1f)
+        actionRow.addKey(createTextKeyView("Copy", isSpecial = true, smallLabel = true) {
             currentInputConnection?.performContextMenuAction(android.R.id.copy)
-        })
-        actionRow.addView(createKeyView("Paste", 1f, keyH, isSpecial = true, smallLabel = true) {
+        }, 2f, 1f)
+        actionRow.addKey(createTextKeyView("Paste", isSpecial = true, smallLabel = true) {
             currentInputConnection?.performContextMenuAction(android.R.id.paste)
-        })
+        }, 3f, 1f)
         container.addView(actionRow)
 
-        val navRow1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(3), 0, dp(3))
-        }
-        navRow1.addView(createKeyView("⇤ Home", 1.2f, keyH, isSpecial = true, smallLabel = true) {
+        val navRow1 = makeKeyRow(keyH, verticalPadDp = 4, totalUnits = 3f)
+        navRow1.addKey(createTextKeyView("Home", isSpecial = true, smallLabel = true) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME)
-        })
-        navRow1.addView(createKeyView("▲", 1.2f, keyH, isSpecial = false) {
+        }, 0f, 1f)
+        navRow1.addKey(createTextKeyView("▲", isSpecial = false) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP)
-        })
-        navRow1.addView(createKeyView("End ⇥", 1.2f, keyH, isSpecial = true, smallLabel = true) {
+        }, 1f, 1f)
+        navRow1.addKey(createTextKeyView("End", isSpecial = true, smallLabel = true) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_END)
-        })
+        }, 2f, 1f)
         container.addView(navRow1)
 
-        val navRow2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(3), 0, dp(3))
-        }
-        navRow2.addView(createKeyView("◀", 1.2f, keyH, isSpecial = false) {
+        val navRow2 = makeKeyRow(keyH, verticalPadDp = 4, totalUnits = 3f)
+        navRow2.addKey(createTextKeyView("◀", isSpecial = false) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
-        })
-        navRow2.addView(createKeyView("▼", 1.2f, keyH, isSpecial = false) {
+        }, 0f, 1f)
+        navRow2.addKey(createTextKeyView("▼", isSpecial = false) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN)
-        })
-        navRow2.addView(createKeyView("▶", 1.2f, keyH, isSpecial = false) {
+        }, 1f, 1f)
+        navRow2.addKey(createTextKeyView("▶", isSpecial = false) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
-        })
+        }, 2f, 1f)
         container.addView(navRow2)
 
         wrapper.addView(container)
@@ -1093,7 +1148,7 @@ class KeyCraftInputMethodService : InputMethodService() {
         keyDeckContainer.addView(wrapper)
     }
 
-    // ==================== SNIPPETS DECK (EXACT DECK HEIGHT) ====================
+    // ==================== SNIPPETS DECK ====================
 
     private fun buildSnippetsDeck() {
         val wrapper = LinearLayout(this).apply {
@@ -1165,6 +1220,7 @@ class KeyCraftInputMethodService : InputMethodService() {
                         setTextColor(effectiveKeyTextColor())
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                         maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
                     })
                     list.addView(card)
                 }
@@ -1175,19 +1231,21 @@ class KeyCraftInputMethodService : InputMethodService() {
         keyDeckContainer.addView(wrapper)
     }
 
-    private fun buildUtilityBottomRow(): LinearLayout {
+    private fun buildUtilityBottomRow(): GboardKeyRowView {
         val h = scaledKeyHeightDp(43)
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(4), 0, dp(4))
-            addView(createKeyView("ABC", weight = 1.5f, keyHeightDp = h, isSpecial = true, pillStyle = true) {
+        val row = makeKeyRow(h, verticalPadDp = 4)
+        row.addKey(
+            createTextKeyView("ABC", isSpecial = true, smallLabel = true, pillStyle = true) {
                 keyboardMode = KeyboardMode.QWERTY
                 rebuildToolbar()
                 renderKeyDeck()
-            })
-            addView(createSpacebarKey(weight = 7.0f, keyHeightDp = h))
-            addView(createBackspaceKey(weight = 1.5f, keyHeightDp = h))
-        }
+            },
+            startUnit = 0f,
+            spanUnits = 1.5f
+        )
+        row.addKey(createSpacebarKey(), startUnit = 1.5f, spanUnits = 7.0f)
+        row.addKey(createBackspaceKey(), startUnit = 8.5f, spanUnits = 1.5f)
+        return row
     }
 
     // ==================== EXACT GBOARD BOTTOM ROW (10.0f TOTAL GRID) ====================
@@ -1197,57 +1255,69 @@ class KeyCraftInputMethodService : InputMethodService() {
         leftTargetMode: KeyboardMode,
         middleLeftIsNumpad: Boolean,
         keyHeightDp: Int
-    ): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(4))
-        }
+    ): GboardKeyRowView {
+        val row = makeKeyRow(keyHeightDp, verticalPadDp = 4)
 
-        // 1. ?123 / ABC pill button (1.5f)
-        row.addView(
-            createKeyView(leftSwitchLabel, weight = 1.5f, keyHeightDp = keyHeightDp, isSpecial = true, pillStyle = true) {
+        // 1. ?123 / ABC pill button [0.0..1.5]
+        row.addKey(
+            createTextKeyView(leftSwitchLabel, isSpecial = true, smallLabel = true, pillStyle = true) {
                 keyboardMode = leftTargetMode
                 rebuildToolbar()
                 renderKeyDeck()
-            }
+            },
+            startUnit = 0f,
+            spanUnits = 1.5f
         )
 
-        // 2. Context Comma / Slash / @ key (1.0f)
+        // 2. Context Comma / Slash / @ key [1.5..2.5]
         val contextChar = when {
             isUrlField -> "/"
             isEmailField -> "@"
             else -> ","
         }
-        row.addView(createKeyView(contextChar, weight = 1.0f, keyHeightDp = keyHeightDp, isSpecial = true) {
-            currentInputConnection?.commitText(contextChar, 1)
-        })
+        row.addKey(
+            createTextKeyView(contextChar, isSpecial = true) {
+                currentInputConnection?.commitText(contextChar, 1)
+            },
+            startUnit = 1.5f,
+            spanUnits = 1.0f
+        )
 
-        // 3. Gboard Bottom-Row Emoji Button (☺) in QWERTY, or 1234 Numpad Switcher in Symbols (1.0f)
+        // 3. Crisp Material Emoji icon in QWERTY, or Material Dialpad/Numpad icon in Symbols [2.5..3.5]
         if (middleLeftIsNumpad) {
-            row.addView(createKeyView("1234", weight = 1.0f, keyHeightDp = keyHeightDp, isSpecial = true, smallLabel = true) {
+            val (numpadBtn, _) = createIconKeyView(
+                iconRes = R.drawable.ic_ime_numpad,
+                isSpecial = true,
+                iconSizeDp = 19,
+                contentDesc = "Number pad"
+            ) {
                 keyboardMode = KeyboardMode.NUMPAD
                 rebuildToolbar()
                 renderKeyDeck()
-            })
+            }
+            row.addKey(numpadBtn, startUnit = 2.5f, spanUnits = 1.0f)
         } else {
-            row.addView(createKeyView("☺", weight = 1.0f, keyHeightDp = keyHeightDp, isSpecial = true) {
+            val (emojiBtn, _) = createIconKeyView(
+                iconRes = R.drawable.ic_ime_emoji,
+                isSpecial = true,
+                iconSizeDp = 20,
+                contentDesc = "Emoji"
+            ) {
                 keyboardMode = KeyboardMode.EMOJI
                 rebuildToolbar()
                 renderKeyDeck()
-            })
+            }
+            row.addKey(emojiBtn, startUnit = 2.5f, spanUnits = 1.0f)
         }
 
-        // 4. Spacebar (4.0f)
-        row.addView(createSpacebarKey(weight = 4.0f, keyHeightDp = keyHeightDp))
+        // 4. Spacebar [3.5..7.5]
+        row.addKey(createSpacebarKey(), startUnit = 3.5f, spanUnits = 4.0f)
 
-        // 5. Period / .com key (1.0f)
-        val periodKey = createKeyView(
+        // 5. Period / .com key [7.5..8.5]
+        val periodKey = createTextKeyView(
             label = if (isUrlField) ".com" else ".",
-            weight = 1.0f,
-            keyHeightDp = keyHeightDp,
             isSpecial = true,
-            smallLabel = isUrlField
+            compactUrlLabel = isUrlField
         ) {
             currentInputConnection?.commitText(if (isUrlField) ".com" else ".", 1)
         }
@@ -1256,30 +1326,37 @@ class KeyCraftInputMethodService : InputMethodService() {
             currentInputConnection?.commitText(if (isUrlField) "." else ".com", 1)
             true
         }
-        row.addView(periodKey)
+        row.addKey(periodKey, startUnit = 7.5f, spanUnits = 1.0f)
 
-        // 6. Material You Stadium / Pill Action Button (1.5f)
-        row.addView(createGradientActionKey(label = currentActionLabel(), weight = 1.5f, keyHeightDp = keyHeightDp) {
-            handleImeActionKey()
-        })
+        // 6. Material You Stadium/Pill Vector Action Button [8.5..10.0]
+        row.addKey(
+            createGradientActionKey { handleImeActionKey() },
+            startUnit = 8.5f,
+            spanUnits = 1.5f
+        )
 
         return row
     }
 
-    private fun currentActionLabel(): String = when (currentImeAction) {
-        EditorInfo.IME_ACTION_GO -> "Go"
-        EditorInfo.IME_ACTION_SEARCH -> "Search"
-        EditorInfo.IME_ACTION_SEND -> "Send"
-        EditorInfo.IME_ACTION_NEXT -> "Next"
-        EditorInfo.IME_ACTION_DONE -> "Done"
-        else -> "↵"
+    @DrawableRes
+    private fun currentActionIconRes(): Int = when (currentImeAction) {
+        EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_ime_search
+        EditorInfo.IME_ACTION_SEND -> R.drawable.ic_ime_send
+        EditorInfo.IME_ACTION_DONE -> R.drawable.ic_ime_done
+        EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_ime_arrow_forward
+        else -> R.drawable.ic_ime_enter
     }
 
-    private fun createSpacebarKey(weight: Float, keyHeightDp: Int): TextView {
-        val tv = createKeyView(
+    @DrawableRes
+    private fun currentShiftIconRes(): Int = when {
+        isCapsLock -> R.drawable.ic_ime_capslock
+        isShifted -> R.drawable.ic_ime_shift_filled
+        else -> R.drawable.ic_ime_shift
+    }
+
+    private fun createSpacebarKey(): TextView {
+        val tv = createTextKeyView(
             label = "English",
-            weight = weight,
-            keyHeightDp = keyHeightDp,
             isSpecial = false,
             smallLabel = true,
             mutedLabel = true,
@@ -1616,106 +1693,125 @@ class KeyCraftInputMethodService : InputMethodService() {
         letterKeyViews.forEach { (tv, base) ->
             tv.text = if (isShifted || isCapsLock) base.uppercase() else base
         }
-        shiftKeyView?.let { btn ->
-            btn.text = when {
-                isCapsLock -> "⇪"
-                isShifted -> "⬆"
-                else -> "⇧"
-            }
-            val highlighted = isShifted || isCapsLock
-            val fill = if (highlighted) effectiveAccentColor()
-            else applyAlpha(activeTheme.keySpecialBg.toArgb(), effectiveKeyAlpha())
-            btn.background = makeKeyCapDrawable(
-                fillColor = fill,
-                pressedColor = activeTheme.aiAccentEnd.toArgb(),
-                shadowColor = shadowColor(),
-                keyShape = activeKeyShape()
+        val highlighted = isShifted || isCapsLock
+        val accent = effectiveAccentColor()
+        shiftKeyContainer?.background = makeKeyCapDrawable(
+            fillColor = if (highlighted) applyAlpha(accent, 0.24f) else applyAlpha(activeTheme.keySpecialBg.toArgb(), effectiveKeyAlpha()),
+            pressedColor = applyAlpha(accent, 0.35f),
+            borderColor = if (highlighted) applyAlpha(accent, 0.85f) else applyAlpha(activeTheme.keyBorder.toArgb(), 0.55f),
+            keyShape = activeKeyShape()
+        )
+        shiftIconView?.let { iv ->
+            iv.setImageResource(currentShiftIconRes())
+            iv.setColorFilter(
+                if (highlighted) accent else effectiveKeyTextColor(),
+                PorterDuff.Mode.SRC_IN
             )
-            btn.setTextColor(if (highlighted) Color.WHITE else effectiveKeyTextColor())
         }
     }
 
-    // ==================== GBOARD KEYCAP VIEW FACTORIES ====================
+    // ==================== GBOARD PIXEL-EXACT ROW & KEYCAP FACTORIES ====================
+
+    private fun makeKeyRow(
+        keyHeightDp: Int,
+        verticalPadDp: Int,
+        totalUnits: Float = 10.0f
+    ): GboardKeyRowView {
+        return GboardKeyRowView(
+            context = this,
+            rowHeightPx = dp(keyHeightDp),
+            horizontalGapPx = dp(5),
+            verticalPaddingTopPx = dp(verticalPadDp),
+            verticalPaddingBottomPx = dp(verticalPadDp),
+            totalUnits = totalUnits
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+    }
 
     private fun buildCharacterRow(
         keys: List<String>,
         keyHeightDp: Int,
-        rowVerticalMarginDp: Int,
+        verticalPadDp: Int,
         isNumberRow: Boolean,
         staggerHalfKey: Boolean
-    ): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(rowVerticalMarginDp), 0, dp(rowVerticalMarginDp))
-        }
-        if (staggerHalfKey) {
-            row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 0.5f) })
-        }
+    ): GboardKeyRowView {
+        val row = makeKeyRow(keyHeightDp, verticalPadDp)
+        val startOffset = if (staggerHalfKey) 0.5f else 0f
 
-        keys.forEach { key ->
+        keys.forEachIndexed { idx, key ->
+            val slotStart = startOffset + idx.toFloat()
             if (isNumberRow) {
-                row.addView(
-                    createKeyView(
+                row.addKey(
+                    createTextKeyView(
                         label = key,
-                        weight = 1f,
-                        keyHeightDp = keyHeightDp,
                         isSpecial = false,
                         smallLabel = true
                     ) {
                         currentInputConnection?.commitText(key, 1)
-                    }
+                    },
+                    startUnit = slotStart,
+                    spanUnits = 1.0f
                 )
             } else {
                 val display = if (isShifted || isCapsLock) key.uppercase() else key
-                // Show tiny Gboard-style top-right hint digit/symbol when long-press symbols enabled
                 val hint = if (currentPrefs.longPressSymbols) {
                     val alt = LONG_PRESS_MAP[key]
                     if (currentPrefs.showNumberRow && alt != null && alt.all { it.isDigit() }) null else alt
                 } else null
-                row.addView(
-                    createLetterKeyWithHint(
-                        displayLabel = display,
-                        hintLabel = hint,
-                        weight = 1f,
-                        keyHeightDp = keyHeightDp,
-                        baseKey = key
-                    )
+                row.addKey(
+                    createLetterKeyWithHint(display, hint, key),
+                    startUnit = slotStart,
+                    spanUnits = 1.0f
                 )
             }
         }
+        return row
+    }
 
-        if (staggerHalfKey) {
-            row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 0.5f) })
+    private fun buildSymbolRow(
+        keys: List<String>,
+        keyHeightDp: Int,
+        verticalPadDp: Int,
+        isSubRow: Boolean = false
+    ): GboardKeyRowView {
+        val row = makeKeyRow(keyHeightDp, verticalPadDp)
+        keys.forEachIndexed { idx, sym ->
+            row.addKey(
+                createTextKeyView(sym, isSpecial = false, smallLabel = isSubRow) {
+                    currentInputConnection?.commitText(sym, 1)
+                },
+                startUnit = idx.toFloat(),
+                spanUnits = 1.0f
+            )
         }
         return row
     }
 
     /**
-     * Exact Gboard letter keycap with centered sans-serif glyph + subtle top-right long-press hint!
+     * Exact Gboard letter keycap: crisp 1dp border + centered sans-serif glyph (no font padding clipping)
+     * + subtle top-right long-press hint that never overlaps uppercase letters.
      */
     private fun createLetterKeyWithHint(
         displayLabel: String,
         hintLabel: String?,
-        weight: Float,
-        keyHeightDp: Int,
         baseKey: String
     ): FrameLayout {
         val baseFill = activeTheme.keyBg.toArgb()
         val fill = applyAlpha(baseFill, effectiveKeyAlpha())
-        val pressed = if (activeTheme.isDark) lightenColor(baseFill, 0.22f) else darkenColor(baseFill, 0.12f)
+        val pressed = if (activeTheme.isDark) lightenColor(baseFill, 0.20f) else darkenColor(baseFill, 0.10f)
         val txtColor = effectiveKeyTextColor()
 
         val container = FrameLayout(this).apply {
             background = makeKeyCapDrawable(
                 fillColor = fill,
-                pressedColor = applyAlpha(pressed, effectiveKeyAlpha().coerceAtLeast(0.45f)),
-                shadowColor = shadowColor(),
+                pressedColor = applyAlpha(pressed, effectiveKeyAlpha().coerceAtLeast(0.55f)),
+                borderColor = applyAlpha(activeTheme.keyBorder.toArgb(), 0.72f),
                 keyShape = activeKeyShape()
             )
-            layoutParams = LinearLayout.LayoutParams(0, dp(keyHeightDp), weight).apply {
-                setMargins(dp(2.5f), 0, dp(2.5f), 0)
-            }
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -1727,8 +1823,12 @@ class KeyCraftInputMethodService : InputMethodService() {
         val mainTv = TextView(this).apply {
             text = displayLabel
             gravity = Gravity.CENTER
+            includeFontPadding = false
+            maxLines = 1
+            isSingleLine = true
+            setPadding(0, if (!hintLabel.isNullOrBlank()) dp(3) else 0, 0, 0)
             setTextColor(txtColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, scaledTextSp(21f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, scaledTextSp(20.5f))
             typeface = Typeface.SANS_SERIF
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -1741,9 +1841,11 @@ class KeyCraftInputMethodService : InputMethodService() {
         if (!hintLabel.isNullOrBlank()) {
             val hintTv = TextView(this).apply {
                 text = hintLabel
-                setTextColor(applyAlpha(txtColor, 0.45f))
+                includeFontPadding = false
+                maxLines = 1
+                setTextColor(applyAlpha(txtColor, 0.42f))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-                setPadding(0, dp(2), dp(3.5f), 0)
+                setPadding(0, dp(2.5f), dp(3.5f), 0)
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -1766,36 +1868,65 @@ class KeyCraftInputMethodService : InputMethodService() {
         return container
     }
 
-    private fun buildSymbolRow(
-        keys: List<String>,
-        keyHeightDp: Int,
-        rowVerticalMarginDp: Int,
-        isSubRow: Boolean = false
-    ): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(rowVerticalMarginDp), 0, dp(rowVerticalMarginDp))
-        }
-        keys.forEach { sym ->
-            row.addView(
-                createKeyView(sym, weight = 1f, keyHeightDp = keyHeightDp, isSpecial = false, smallLabel = isSubRow) {
-                    currentInputConnection?.commitText(sym, 1)
-                }
+    private fun createIconKeyView(
+        @DrawableRes iconRes: Int,
+        isSpecial: Boolean,
+        isHighlighted: Boolean = false,
+        iconSizeDp: Int = 20,
+        pillStyle: Boolean = false,
+        soundType: KeySoundType = KeySoundType.STANDARD,
+        contentDesc: String,
+        onClick: () -> Unit
+    ): Pair<FrameLayout, ImageView> {
+        val accent = effectiveAccentColor()
+        val baseFill = if (isSpecial) activeTheme.keySpecialBg.toArgb() else activeTheme.keyBg.toArgb()
+        val fill = if (isHighlighted) applyAlpha(accent, 0.24f) else applyAlpha(baseFill, effectiveKeyAlpha())
+        val pressed = if (isHighlighted) applyAlpha(accent, 0.36f)
+        else if (activeTheme.isDark) lightenColor(baseFill, 0.20f) else darkenColor(baseFill, 0.10f)
+        val border = if (isHighlighted) applyAlpha(accent, 0.85f) else applyAlpha(activeTheme.keyBorder.toArgb(), 0.58f)
+        val shape = activeKeyShape()
+        val radiusOverride = if (pillStyle && shape == KeyShapeStyle.ROUNDED) 22 else null
+
+        val container = FrameLayout(this).apply {
+            contentDescription = contentDesc
+            background = makeKeyCapDrawable(
+                fillColor = fill,
+                pressedColor = applyAlpha(pressed, effectiveKeyAlpha().coerceAtLeast(0.55f)),
+                borderColor = border,
+                keyShape = shape,
+                radiusOverrideDp = radiusOverride
             )
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                triggerKeyFeedback(it, soundType)
+                onClick()
+            }
         }
-        return row
+
+        val icon = ImageView(this).apply {
+            setImageResource(iconRes)
+            setColorFilter(
+                if (isHighlighted) accent else effectiveKeyTextColor(),
+                PorterDuff.Mode.SRC_IN
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = FrameLayout.LayoutParams(dp(iconSizeDp), dp(iconSizeDp), Gravity.CENTER)
+        }
+        container.addView(icon)
+        return container to icon
     }
 
-    private fun createBackspaceKey(weight: Float, keyHeightDp: Int, extraLeftMarginDp: Int = 0): TextView {
-        val tv = createKeyView(
-            label = "⌫",
-            weight = weight,
-            keyHeightDp = keyHeightDp,
+    private fun createBackspaceKey(): FrameLayout {
+        val (container, _) = createIconKeyView(
+            iconRes = R.drawable.ic_ime_backspace,
             isSpecial = true,
-            extraLeftMarginDp = extraLeftMarginDp,
-            soundType = KeySoundType.DELETE
+            iconSizeDp = 20,
+            soundType = KeySoundType.DELETE,
+            contentDesc = "Backspace"
         ) {}
-        tv.setOnTouchListener { v, event ->
+
+        container.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
@@ -1814,37 +1945,36 @@ class KeyCraftInputMethodService : InputMethodService() {
                 else -> false
             }
         }
-        return tv
+        return container
     }
 
-    private fun createKeyView(
+    private fun createTextKeyView(
         label: String,
-        weight: Float,
-        keyHeightDp: Int,
         isSpecial: Boolean,
         isHighlighted: Boolean = false,
         smallLabel: Boolean = false,
+        compactUrlLabel: Boolean = false,
         mutedLabel: Boolean = false,
         pillStyle: Boolean = false,
-        extraLeftMarginDp: Int = 0,
-        extraRightMarginDp: Int = 0,
         soundType: KeySoundType = KeySoundType.STANDARD,
         onClick: () -> Unit
     ): TextView {
+        val accent = effectiveAccentColor()
         val baseFill = when {
-            isHighlighted -> effectiveAccentColor()
+            isHighlighted -> accent
             isSpecial -> activeTheme.keySpecialBg.toArgb()
             else -> activeTheme.keyBg.toArgb()
         }
         val fill = if (isHighlighted) baseFill else applyAlpha(baseFill, effectiveKeyAlpha())
-        val pressed = if (activeTheme.isDark) lightenColor(baseFill, 0.22f) else darkenColor(baseFill, 0.12f)
+        val pressed = if (activeTheme.isDark) lightenColor(baseFill, 0.20f) else darkenColor(baseFill, 0.10f)
         val rawTextColor = if (isHighlighted) Color.WHITE else effectiveKeyTextColor()
-        val textColor = if (mutedLabel) applyAlpha(rawTextColor, 0.60f) else rawTextColor
+        val textColor = if (mutedLabel) applyAlpha(rawTextColor, 0.62f) else rawTextColor
         val baseSp = when {
-            mutedLabel -> 13f
-            smallLabel -> 13.5f
-            label.length > 2 -> 13.5f
-            else -> 20f
+            compactUrlLabel -> 11f
+            mutedLabel -> 12.5f
+            smallLabel -> 13f
+            label.length > 2 -> 12.5f
+            else -> 19.5f
         }
         val shape = activeKeyShape()
         val effectiveRadiusOverride = if (pillStyle && shape == KeyShapeStyle.ROUNDED) 22 else null
@@ -1852,24 +1982,21 @@ class KeyCraftInputMethodService : InputMethodService() {
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
+            includeFontPadding = false
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(2), 0, dp(2), 0)
             setTextColor(textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, scaledTextSp(baseSp))
             typeface = if (isSpecial && label.length > 1) Typeface.DEFAULT_BOLD else Typeface.SANS_SERIF
             background = makeKeyCapDrawable(
                 fillColor = fill,
-                pressedColor = applyAlpha(pressed, effectiveKeyAlpha().coerceAtLeast(0.45f)),
-                shadowColor = shadowColor(),
+                pressedColor = applyAlpha(pressed, effectiveKeyAlpha().coerceAtLeast(0.55f)),
+                borderColor = applyAlpha(activeTheme.keyBorder.toArgb(), if (isSpecial) 0.58f else 0.72f),
                 keyShape = shape,
                 radiusOverrideDp = effectiveRadiusOverride
             )
-            layoutParams = LinearLayout.LayoutParams(0, dp(keyHeightDp), weight).apply {
-                setMargins(
-                    dp(2.5f) + dp(extraLeftMarginDp),
-                    0,
-                    dp(2.5f) + dp(extraRightMarginDp),
-                    0
-                )
-            }
             setOnClickListener {
                 triggerKeyFeedback(it, soundType)
                 onClick()
@@ -1877,55 +2004,66 @@ class KeyCraftInputMethodService : InputMethodService() {
         }
     }
 
-    private fun createGradientActionKey(
-        label: String,
-        weight: Float,
-        keyHeightDp: Int,
-        onClick: () -> Unit
-    ): TextView {
+    private fun createGradientActionKey(onClick: () -> Unit): FrameLayout {
         val shape = activeKeyShape()
         val radius = if (shape == KeyShapeStyle.ROUNDED) 22 else shape.cornerRadiusDp
-        return TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, scaledTextSp(if (label.length > 2) 13.5f else 20f))
-            typeface = Typeface.DEFAULT_BOLD
+        val container = FrameLayout(this).apply {
+            contentDescription = "Action"
             background = makeGradientPill(
                 startColor = effectiveAccentColor(),
                 endColor = activeTheme.aiAccentEnd.toArgb(),
                 radiusDp = radius
             )
-            layoutParams = LinearLayout.LayoutParams(0, dp(keyHeightDp), weight).apply {
-                setMargins(dp(2.5f), 0, dp(2.5f), 0)
-            }
+            isClickable = true
+            isFocusable = true
             setOnClickListener {
                 triggerKeyFeedback(it, KeySoundType.RETURN)
                 onClick()
             }
         }
+        container.addView(ImageView(this).apply {
+            setImageResource(currentActionIconRes())
+            setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER)
+        })
+        return container
     }
 
-    private fun makeToolbarIconBtn(emoji: String, active: Boolean, onClick: () -> Unit): TextView {
+    private fun makeToolbarIconBtn(
+        @DrawableRes iconRes: Int,
+        contentDesc: String,
+        active: Boolean,
+        onClick: () -> Unit
+    ): FrameLayout {
         val accent = effectiveAccentColor()
-        return TextView(this).apply {
-            text = emoji
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-            setTextColor(if (active) Color.WHITE else effectiveKeyTextColor())
+        val container = FrameLayout(this).apply {
+            contentDescription = contentDesc
             background = makeCardBg(
-                fillColor = if (active) applyAlpha(accent, 0.28f) else Color.TRANSPARENT,
-                strokeColor = if (active) accent else Color.TRANSPARENT,
-                radiusDp = 16
+                fillColor = if (active) applyAlpha(accent, 0.22f) else applyAlpha(activeTheme.keySpecialBg.toArgb(), 0.72f),
+                strokeColor = if (active) applyAlpha(accent, 0.75f) else applyAlpha(activeTheme.keyBorder.toArgb(), 0.45f),
+                radiusDp = 10
             )
             layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
-                setMargins(dp(2), 0, dp(2), 0)
+                setMargins(dp(2.5f), 0, dp(2.5f), 0)
             }
+            isClickable = true
+            isFocusable = true
             setOnClickListener {
                 triggerKeyFeedback(it)
                 onClick()
             }
         }
+        container.addView(ImageView(this).apply {
+            setImageResource(iconRes)
+            setColorFilter(
+                if (active) accent else applyAlpha(effectiveKeyTextColor(), 0.84f),
+                PorterDuff.Mode.SRC_IN
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+        })
+        return container
     }
 
     private fun makeTrayChip(label: String, isBack: Boolean, onClick: () -> Unit): TextView {
@@ -1936,11 +2074,13 @@ class KeyCraftInputMethodService : InputMethodService() {
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
+            includeFontPadding = false
+            maxLines = 1
             setTextColor(txt)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.DEFAULT_BOLD
-            background = makeCardBg(applyAlpha(fill, 0.92f), stroke, 12)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = makeCardBg(applyAlpha(fill, 0.94f), stroke, 12)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1956,6 +2096,8 @@ class KeyCraftInputMethodService : InputMethodService() {
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
+            includeFontPadding = false
+            maxLines = 1
             setTextColor(if (accent) Color.WHITE else effectiveKeyTextColor())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
@@ -1976,17 +2118,18 @@ class KeyCraftInputMethodService : InputMethodService() {
         }
     }
 
-    // ==================== DRAWABLE HELPERS ====================
+    // ==================== CRISP DRAWABLE HELPERS ====================
 
     private fun makeKeyCapDrawable(
         fillColor: Int,
         pressedColor: Int,
-        shadowColor: Int,
+        borderColor: Int,
         keyShape: KeyShapeStyle,
         radiusOverrideDp: Int? = null
     ): Drawable {
         val baseRadiusDp = radiusOverrideDp ?: if (keyShape == KeyShapeStyle.ROUNDED) 6 else keyShape.cornerRadiusDp
         val radius = dp(baseRadiusDp).toFloat()
+        val strokePx = dp(1).coerceAtLeast(1)
 
         if (keyShape.isBorderless) {
             val normal = GradientDrawable().apply {
@@ -2004,15 +2147,15 @@ class KeyCraftInputMethodService : InputMethodService() {
         }
 
         if (keyShape.isOutlineOnly) {
-            val outlineColor = applyAlpha(effectiveAccentColor(), 0.78f)
+            val outlineColor = applyAlpha(effectiveAccentColor(), 0.80f)
             val normal = GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
-                setStroke(dp(1).coerceAtLeast(2), outlineColor)
+                setStroke(strokePx.coerceAtLeast(2), outlineColor)
                 cornerRadius = radius
             }
             val pressed = GradientDrawable().apply {
                 setColor(applyAlpha(effectiveAccentColor(), 0.26f))
-                setStroke(dp(1).coerceAtLeast(2), effectiveAccentColor())
+                setStroke(strokePx.coerceAtLeast(2), effectiveAccentColor())
                 cornerRadius = radius
             }
             return StateListDrawable().apply {
@@ -2021,28 +2164,20 @@ class KeyCraftInputMethodService : InputMethodService() {
             }
         }
 
-        val effectiveShadow = if (Color.alpha(fillColor) < 70) Color.TRANSPARENT else shadowColor
-        val normalLayer = makeShadowedKeyLayer(fillColor, effectiveShadow, baseRadiusDp)
-        val pressedLayer = makeShadowedKeyLayer(pressedColor, Color.TRANSPARENT, baseRadiusDp)
-        return StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), pressedLayer)
-            addState(intArrayOf(), normalLayer)
-        }
-    }
-
-    private fun makeShadowedKeyLayer(fillColor: Int, shadowColor: Int, radiusDp: Int): Drawable {
-        val radius = dp(radiusDp).toFloat()
-        val shadow = GradientDrawable().apply {
-            setColor(shadowColor)
-            cornerRadius = radius
-        }
-        val face = GradientDrawable().apply {
+        val showStroke = borderColor != Color.TRANSPARENT && Color.alpha(fillColor) >= 40
+        val normal = GradientDrawable().apply {
             setColor(fillColor)
+            if (showStroke) setStroke(strokePx, borderColor)
             cornerRadius = radius
         }
-        return LayerDrawable(arrayOf(shadow, face)).apply {
-            setLayerInset(0, 0, dp(1.2f), 0, 0)
-            setLayerInset(1, 0, 0, 0, dp(1.2f))
+        val pressed = GradientDrawable().apply {
+            setColor(pressedColor)
+            if (showStroke) setStroke(strokePx, applyAlpha(effectiveAccentColor(), 0.85f))
+            cornerRadius = radius
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressed)
+            addState(intArrayOf(), normal)
         }
     }
 
@@ -2050,15 +2185,23 @@ class KeyCraftInputMethodService : InputMethodService() {
         return GradientDrawable().apply {
             setColor(fillColor)
             if (strokeColor != Color.TRANSPARENT) {
-                setStroke(dp(1), strokeColor)
+                setStroke(dp(1).coerceAtLeast(1), strokeColor)
             }
             cornerRadius = dp(radiusDp).toFloat()
         }
     }
 
-    private fun makeGradientPill(startColor: Int, endColor: Int, radiusDp: Int): GradientDrawable {
+    private fun makeGradientPill(
+        startColor: Int,
+        endColor: Int,
+        radiusDp: Int,
+        strokeColor: Int = Color.TRANSPARENT
+    ): GradientDrawable {
         return GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(startColor, endColor)).apply {
             cornerRadius = dp(radiusDp).toFloat()
+            if (strokeColor != Color.TRANSPARENT) {
+                setStroke(dp(1.5f).coerceAtLeast(2), strokeColor)
+            }
         }
     }
 
@@ -2067,8 +2210,6 @@ class KeyCraftInputMethodService : InputMethodService() {
         val newAlpha = (baseAlpha * alphaFraction.coerceIn(0f, 1f)).roundToInt().coerceIn(0, 255)
         return Color.argb(newAlpha, Color.red(color), Color.green(color), Color.blue(color))
     }
-
-    private fun shadowColor(): Int = if (activeTheme.isDark) Color.parseColor("#55000000") else Color.parseColor("#2A64748B")
 
     private fun mutedTextColor(): Int = if (activeTheme.isDark) Color.parseColor("#CBD5E1") else Color.parseColor("#475569")
 
@@ -2099,10 +2240,10 @@ class KeyCraftInputMethodService : InputMethodService() {
     }
 
     private fun dp(value: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).roundToInt()
 
     private fun dp(value: Float): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics).toInt()
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics).roundToInt()
 
     override fun onDestroy() {
         super.onDestroy()
