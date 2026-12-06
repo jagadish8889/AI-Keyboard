@@ -302,6 +302,42 @@ fun AiKeyboardDock(
 
                             KeyboardDeckMode.SYMBOLS -> SymbolsKeysDeck(
                                 theme = theme,
+                                showNumberRow = prefs.showNumberRow,
+                                heightScale = prefs.keyboardHeightScale,
+                                fontScale = prefs.keyFontScale,
+                                keyShape = keyShape,
+                                keyAlpha = effectiveKeyAlpha,
+                                keyTextColor = effectiveKeyText,
+                                accentColor = effectiveAccent,
+                                onKeyTap = { ch ->
+                                    triggerFeedback(KeySoundType.STANDARD)
+                                    onTypeChar(ch)
+                                },
+                                onBackspaceTap = {
+                                    triggerFeedback(KeySoundType.DELETE)
+                                    onBackspace()
+                                },
+                                onAlphaTap = {
+                                    triggerFeedback(KeySoundType.STANDARD)
+                                    onSetDeckMode(KeyboardDeckMode.QWERTY)
+                                },
+                                onNumpadTap = {
+                                    triggerFeedback(KeySoundType.STANDARD)
+                                    onSetDeckMode(KeyboardDeckMode.NUMPAD)
+                                },
+                                onSpaceTap = {
+                                    triggerFeedback(KeySoundType.SPACE)
+                                    onSpace()
+                                },
+                                onEnterTap = {
+                                    triggerFeedback(KeySoundType.RETURN)
+                                    onEnter()
+                                }
+                            )
+
+                            KeyboardDeckMode.NUMPAD -> NumpadKeysDeck(
+                                theme = theme,
+                                showNumberRow = prefs.showNumberRow,
                                 heightScale = prefs.keyboardHeightScale,
                                 fontScale = prefs.keyFontScale,
                                 keyShape = keyShape,
@@ -332,10 +368,18 @@ fun AiKeyboardDock(
 
                             KeyboardDeckMode.EMOJI -> EmojiDeck(
                                 theme = theme,
+                                showNumberRow = prefs.showNumberRow,
                                 heightScale = prefs.keyboardHeightScale,
+                                keyShape = keyShape,
+                                accentColor = effectiveAccent,
+                                keyTextColor = effectiveKeyText,
                                 onEmojiTap = { emoji ->
                                     triggerFeedback(KeySoundType.STANDARD)
                                     onInsertText(emoji)
+                                },
+                                onSpaceTap = {
+                                    triggerFeedback(KeySoundType.SPACE)
+                                    onSpace()
                                 },
                                 onBackspaceTap = {
                                     triggerFeedback(KeySoundType.DELETE)
@@ -698,21 +742,21 @@ private fun QwertyKeysDeck(
     onSpaceTap: () -> Unit,
     onEnterTap: () -> Unit
 ) {
-    val keyH = (44f * heightScale).roundToInt().coerceIn(34, 62)
-    val numH = (34f * heightScale).roundToInt().coerceIn(28, 48)
-    val letterSp = (18f * fontScale).roundToInt().coerceIn(13, 25)
-    val smallSp = (13f * fontScale).roundToInt().coerceIn(10, 18)
+    val keyH = (43f * heightScale).roundToInt().coerceIn(32, 62)
+    val numH = (36f * heightScale).roundToInt().coerceIn(28, 50)
+    val letterSp = (21f * fontScale).roundToInt().coerceIn(14, 27)
+    val smallSp = (13.5f * fontScale).roundToInt().coerceIn(10, 18)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 3.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (showNumberRow) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 NUMBER_ROW.forEach { digit ->
                     KeyCapButton(
@@ -724,7 +768,7 @@ private fun QwertyKeysDeck(
                         accentColor = accentColor,
                         heightDp = numH,
                         fontSizeSp = smallSp + 1,
-                        isSpecial = true,
+                        isSpecial = false,
                         modifier = Modifier.weight(1f),
                         onClick = { onKeyTap(digit) }
                     )
@@ -732,10 +776,10 @@ private fun QwertyKeysDeck(
             }
         }
 
-        // Row 1: QWERTYUIOP
+        // Row 1: q w e r t y u i o p (10 × 1.0f = 10.0f)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             QWERTY_ROW_1.forEach { ch ->
                 val shown = if (isShifted || isCapsLock) ch.uppercase() else ch
@@ -754,13 +798,12 @@ private fun QwertyKeysDeck(
             }
         }
 
-        // Row 2: ASDFGHJKL
+        // Row 2: [0.5f] a s d f g h j k l [0.5f] = 10.0f exact Gboard stagger
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
+            Spacer(modifier = Modifier.weight(0.5f))
             QWERTY_ROW_2.forEach { ch ->
                 val shown = if (isShifted || isCapsLock) ch.uppercase() else ch
                 KeyCapButton(
@@ -776,12 +819,13 @@ private fun QwertyKeysDeck(
                     onClick = { onKeyTap(ch) }
                 )
             }
+            Spacer(modifier = Modifier.weight(0.5f))
         }
 
-        // Row 3: Shift + ZXCVBNM + Backspace
+        // Row 3: ⇧ (1.5f) + z..m (7 × 1.0f) + ⌫ (1.5f) = 10.0f
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             SpecialIconKey(
                 theme = theme,
@@ -790,7 +834,7 @@ private fun QwertyKeysDeck(
                 accentColor = accentColor,
                 heightDp = keyH,
                 highlighted = isShifted || isCapsLock,
-                modifier = Modifier.weight(1.4f),
+                modifier = Modifier.weight(1.5f),
                 testTag = "key_shift",
                 onClick = onShiftTap
             ) {
@@ -798,7 +842,7 @@ private fun QwertyKeysDeck(
                     imageVector = if (isCapsLock) Icons.Default.KeyboardCapslock else Icons.Outlined.ArrowUpward,
                     contentDescription = "Shift",
                     tint = if (isShifted || isCapsLock) accentColor else keyTextColor,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
@@ -824,7 +868,7 @@ private fun QwertyKeysDeck(
                 keyAlpha = keyAlpha,
                 accentColor = accentColor,
                 heightDp = keyH,
-                modifier = Modifier.weight(1.4f),
+                modifier = Modifier.weight(1.5f),
                 testTag = "key_backspace",
                 onClick = onBackspaceTap
             ) {
@@ -832,15 +876,15 @@ private fun QwertyKeysDeck(
                     imageVector = Icons.AutoMirrored.Filled.Backspace,
                     contentDescription = "Backspace",
                     tint = keyTextColor,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        // Row 4: ?123, Emoji, comma, Spacebar, period, Enter
+        // Row 4 (Exact Gboard bottom row): ?123 (1.5) | , (1.0) | ☺ Emoji (1.0) | Space (4.0) | . (1.0) | Pill Enter (1.5) = 10.0f
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             KeyCapButton(
                 label = "?123",
@@ -851,27 +895,11 @@ private fun QwertyKeysDeck(
                 accentColor = accentColor,
                 heightDp = keyH,
                 isSpecial = true,
+                pillStyle = true,
                 fontSizeSp = smallSp,
-                modifier = Modifier.weight(1.45f),
+                modifier = Modifier.weight(1.5f),
                 onClick = onSymbolsTap
             )
-            SpecialIconKey(
-                theme = theme,
-                keyShape = keyShape,
-                keyAlpha = keyAlpha,
-                accentColor = accentColor,
-                heightDp = keyH,
-                modifier = Modifier.weight(1.1f),
-                testTag = "key_emoji",
-                onClick = onEmojiTap
-            ) {
-                Icon(
-                    imageVector = Icons.Default.EmojiEmotions,
-                    contentDescription = "Emoji",
-                    tint = keyTextColor.copy(alpha = 0.85f),
-                    modifier = Modifier.size(19.dp)
-                )
-            }
             KeyCapButton(
                 label = ",",
                 theme = theme,
@@ -882,21 +910,38 @@ private fun QwertyKeysDeck(
                 heightDp = keyH,
                 fontSizeSp = letterSp,
                 isSpecial = true,
-                modifier = Modifier.weight(0.9f),
+                modifier = Modifier.weight(1.0f),
                 onClick = { onKeyTap(",") }
             )
+            SpecialIconKey(
+                theme = theme,
+                keyShape = keyShape,
+                keyAlpha = keyAlpha,
+                accentColor = accentColor,
+                heightDp = keyH,
+                modifier = Modifier.weight(1.0f),
+                testTag = "key_emoji",
+                onClick = onEmojiTap
+            ) {
+                Icon(
+                    imageVector = Icons.Default.EmojiEmotions,
+                    contentDescription = "Emoji",
+                    tint = keyTextColor.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             KeyCapButton(
-                label = "KeyCraft AI",
+                label = "English",
                 theme = theme,
                 keyShape = keyShape,
                 keyAlpha = keyAlpha,
                 keyTextColor = keyTextColor,
                 accentColor = accentColor,
                 heightDp = keyH,
-                fontSizeSp = (12f * fontScale).roundToInt().coerceIn(10, 16),
+                fontSizeSp = (13f * fontScale).roundToInt().coerceIn(10, 16),
                 mutedLabel = true,
                 modifier = Modifier
-                    .weight(3.8f)
+                    .weight(4.0f)
                     .testTag("key_space"),
                 onClick = onSpaceTap
             )
@@ -910,15 +955,15 @@ private fun QwertyKeysDeck(
                 heightDp = keyH,
                 fontSizeSp = letterSp,
                 isSpecial = true,
-                modifier = Modifier.weight(0.9f),
+                modifier = Modifier.weight(1.0f),
                 onClick = { onKeyTap(".") }
             )
             Surface(
                 onClick = onEnterTap,
-                shape = RoundedCornerShape(keyShape.cornerRadiusDp.dp),
+                shape = RoundedCornerShape(if (keyShape == KeyShapeStyle.ROUNDED) 22.dp else keyShape.cornerRadiusDp.dp),
                 color = accentColor,
                 modifier = Modifier
-                    .weight(1.55f)
+                    .weight(1.5f)
                     .height(keyH.dp)
                     .testTag("key_enter")
             ) {
@@ -938,6 +983,84 @@ private fun QwertyKeysDeck(
 @Composable
 private fun SymbolsKeysDeck(
     theme: KeyboardThemePreset,
+    showNumberRow: Boolean,
+    heightScale: Float,
+    fontScale: Float,
+    keyShape: KeyShapeStyle,
+    keyAlpha: Float,
+    keyTextColor: Color,
+    accentColor: Color,
+    onKeyTap: (String) -> Unit,
+    onBackspaceTap: () -> Unit,
+    onAlphaTap: () -> Unit,
+    onNumpadTap: () -> Unit,
+    onSpaceTap: () -> Unit,
+    onEnterTap: () -> Unit
+) {
+    val keyH = (43f * heightScale).roundToInt().coerceIn(32, 62)
+    val numH = (36f * heightScale).roundToInt().coerceIn(28, 50)
+    val symSp = (19f * fontScale).roundToInt().coerceIn(13, 25)
+    val smallSp = (13f * fontScale).roundToInt().coerceIn(10, 18)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 3.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (showNumberRow) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("~", "`", "|", "•", "√", "π", "÷", "×", "€", "₹").forEach { s ->
+                    KeyCapButton(s, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = numH, fontSizeSp = smallSp + 1) { onKeyTap(s) }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            NUMBER_ROW.forEach { d ->
+                KeyCapButton(d, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(d) }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            SYMBOLS_ROW_1.forEach { s ->
+                KeyCapButton(s, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(s) }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            KeyCapButton("=\\<", theme, keyShape, Modifier.weight(1.5f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, isSpecial = true, fontSizeSp = smallSp, onClick = onNumpadTap)
+            listOf("*", "\"", "'", ":", ";", "!", "?").forEach { s ->
+                KeyCapButton(s, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(s) }
+            }
+            SpecialIconKey(theme = theme, keyShape = keyShape, keyAlpha = keyAlpha, accentColor = accentColor, heightDp = keyH, modifier = Modifier.weight(1.5f), testTag = "sym_backspace", onClick = onBackspaceTap) {
+                Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", tint = keyTextColor, modifier = Modifier.size(20.dp))
+            }
+        }
+        // Bottom row matches Gboard: ABC (1.5) | , (1.0) | 1234 (1.0) | Space (4.0) | . (1.0) | Pill Enter (1.5)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            KeyCapButton("ABC", theme, keyShape, Modifier.weight(1.5f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, isSpecial = true, pillStyle = true, fontSizeSp = smallSp, onClick = onAlphaTap)
+            KeyCapButton(",", theme, keyShape, Modifier.weight(1.0f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, isSpecial = true, fontSizeSp = symSp) { onKeyTap(",") }
+            KeyCapButton("1234", theme, keyShape, Modifier.weight(1.0f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, isSpecial = true, fontSizeSp = (smallSp - 1).coerceAtLeast(10), onClick = onNumpadTap)
+            KeyCapButton("English", theme, keyShape, Modifier.weight(4.0f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = smallSp, mutedLabel = true, onClick = onSpaceTap)
+            KeyCapButton(".", theme, keyShape, Modifier.weight(1.0f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, isSpecial = true, fontSizeSp = symSp) { onKeyTap(".") }
+            Surface(
+                onClick = onEnterTap,
+                shape = RoundedCornerShape(if (keyShape == KeyShapeStyle.ROUNDED) 22.dp else keyShape.cornerRadiusDp.dp),
+                color = accentColor,
+                modifier = Modifier
+                    .weight(1.5f)
+                    .height(keyH.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardReturn, contentDescription = "Enter", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumpadKeysDeck(
+    theme: KeyboardThemePreset,
+    showNumberRow: Boolean,
     heightScale: Float,
     fontScale: Float,
     keyShape: KeyShapeStyle,
@@ -950,55 +1073,53 @@ private fun SymbolsKeysDeck(
     onSpaceTap: () -> Unit,
     onEnterTap: () -> Unit
 ) {
-    val keyH = (44f * heightScale).roundToInt().coerceIn(34, 62)
-    val symSp = (17f * fontScale).roundToInt().coerceIn(13, 24)
+    val totalDeckH = exactComposeDeckHeightDp(showNumberRow, heightScale)
+    val rowH = ((totalDeckH - 34) / 4).coerceIn(42, 66)
+    val digitSp = (21f * fontScale).roundToInt().coerceIn(15, 27)
     val smallSp = (13f * fontScale).roundToInt().coerceIn(10, 18)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .height(totalDeckH.dp)
+            .padding(horizontal = 3.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            NUMBER_ROW.forEach { d ->
-                KeyCapButton(d, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(d) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            KeyCapButton("-", theme, keyShape, Modifier.weight(1.35f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, isSpecial = true, fontSizeSp = digitSp) { onKeyTap("-") }
+            KeyCapButton("1", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("1") }
+            KeyCapButton("2", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("2") }
+            KeyCapButton("3", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("3") }
+            SpecialIconKey(theme = theme, keyShape = keyShape, keyAlpha = keyAlpha, accentColor = accentColor, heightDp = rowH, modifier = Modifier.weight(1.35f), testTag = "numpad_backspace", onClick = onBackspaceTap) {
+                Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", tint = keyTextColor, modifier = Modifier.size(20.dp))
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            SYMBOLS_ROW_1.forEach { s ->
-                KeyCapButton(s, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(s) }
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            KeyCapButton("+", theme, keyShape, Modifier.weight(1.35f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, isSpecial = true, fontSizeSp = digitSp) { onKeyTap("+") }
+            KeyCapButton("4", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("4") }
+            KeyCapButton("5", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("5") }
+            KeyCapButton("6", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("6") }
+            KeyCapButton("␣", theme, keyShape, Modifier.weight(1.35f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, isSpecial = true, fontSizeSp = digitSp, onClick = onSpaceTap)
         }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            SYMBOLS_ROW_2.forEach { s ->
-                KeyCapButton(s, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(s) }
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            KeyCapButton("*", theme, keyShape, Modifier.weight(1.35f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, isSpecial = true, fontSizeSp = digitSp) { onKeyTap("*") }
+            KeyCapButton("7", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("7") }
+            KeyCapButton("8", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("8") }
+            KeyCapButton("9", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("9") }
+            KeyCapButton("#", theme, keyShape, Modifier.weight(1.35f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, isSpecial = true, fontSizeSp = digitSp) { onKeyTap("#") }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            KeyCapButton("ABC", theme, keyShape, Modifier.weight(1.5f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, isSpecial = true, fontSizeSp = smallSp, onClick = onAlphaTap)
-            SYMBOLS_ROW_3.forEach { s ->
-                KeyCapButton(s, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(s) }
-            }
-            SpecialIconKey(theme = theme, keyShape = keyShape, keyAlpha = keyAlpha, accentColor = accentColor, heightDp = keyH, modifier = Modifier.weight(1.5f), testTag = "sym_backspace", onClick = onBackspaceTap) {
-                Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", tint = keyTextColor, modifier = Modifier.size(19.dp))
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            KeyCapButton("ABC", theme, keyShape, Modifier.weight(1.6f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, isSpecial = true, fontSizeSp = smallSp, onClick = onAlphaTap)
-            KeyCapButton("Space", theme, keyShape, Modifier.weight(4.5f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = smallSp, mutedLabel = true, onClick = onSpaceTap)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            KeyCapButton("ABC", theme, keyShape, Modifier.weight(1.35f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, isSpecial = true, pillStyle = true, fontSizeSp = smallSp, onClick = onAlphaTap)
+            KeyCapButton(",", theme, keyShape, Modifier.weight(1.2f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, isSpecial = true, fontSizeSp = digitSp) { onKeyTap(",") }
+            KeyCapButton("0", theme, keyShape, Modifier.weight(3.9f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("0") }
+            KeyCapButton(".", theme, keyShape, Modifier.weight(1.2f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, isSpecial = true, fontSizeSp = digitSp) { onKeyTap(".") }
             Surface(
                 onClick = onEnterTap,
-                shape = RoundedCornerShape(keyShape.cornerRadiusDp.dp),
+                shape = RoundedCornerShape(if (keyShape == KeyShapeStyle.ROUNDED) 22.dp else keyShape.cornerRadiusDp.dp),
                 color = accentColor,
                 modifier = Modifier
-                    .weight(1.6f)
-                    .height(keyH.dp)
+                    .weight(1.35f)
+                    .height(rowH.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardReturn, contentDescription = "Enter", tint = Color.White, modifier = Modifier.size(20.dp))
@@ -1008,114 +1129,153 @@ private fun SymbolsKeysDeck(
     }
 }
 
+private fun exactComposeDeckHeightDp(showNumberRow: Boolean, heightScale: Float): Int {
+    val keyH = (43f * heightScale).roundToInt().coerceIn(32, 62)
+    val numH = (36f * heightScale).roundToInt().coerceIn(28, 50)
+    val rowsH = if (showNumberRow) {
+        numH + (keyH * 4) + (8 * 4) + 10
+    } else {
+        (keyH * 4) + (8 * 3) + 10
+    }
+    return rowsH
+}
+
 @Composable
 private fun EmojiDeck(
     theme: KeyboardThemePreset,
+    showNumberRow: Boolean,
     heightScale: Float,
+    keyShape: KeyShapeStyle,
+    accentColor: Color,
+    keyTextColor: Color,
     onEmojiTap: (String) -> Unit,
+    onSpaceTap: () -> Unit,
     onBackspaceTap: () -> Unit,
     onBackToKeys: () -> Unit
 ) {
     var selectedCategoryIdx by remember { mutableIntStateOf(0) }
     val activeCategory = EmojiCatalog.categories[selectedCategoryIdx]
-    val deckHeight = (248f * heightScale).roundToInt().coerceIn(210, 320)
+    val deckHeight = exactComposeDeckHeightDp(showNumberRow, heightScale)
+    val bottomKeyH = (43f * heightScale).roundToInt().coerceIn(32, 62)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .height(deckHeight.dp)
-            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .padding(horizontal = 3.dp, vertical = 4.dp)
     ) {
-        // Gboard-style Category Tab Strip (Emotions, People, Nature, Food, Travel, Things, Symbols, Flags)
+        // Exact Gboard Full-Width 8-Tab Category Bar with active bottom indicator line
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .height(36.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             EmojiCatalog.categories.forEachIndexed { idx, cat ->
                 val selected = idx == selectedCategoryIdx
-                Surface(
-                    onClick = { selectedCategoryIdx = idx },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (selected) theme.aiAccentStart.copy(alpha = 0.22f) else theme.keySpecialBg,
-                    border = BorderStroke(
-                        1.dp,
-                        if (selected) theme.aiAccentStart else Color.Transparent
-                    ),
-                    modifier = Modifier.testTag("emoji_cat_${cat.id}")
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clickable { selectedCategoryIdx = idx }
+                        .testTag("emoji_cat_${cat.id}"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(text = cat.icon, fontSize = 17.sp)
+                        Text(
+                            text = cat.icon,
+                            fontSize = 17.sp,
+                            color = if (selected) Color.Unspecified else Color.Unspecified
+                        )
                     }
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(if (selected) accentColor else Color.Transparent)
+                    )
                 }
             }
         }
 
-        Spacer(Modifier.height(4.dp))
         Text(
             text = "${activeCategory.title} (${activeCategory.emojis.size})",
             style = MaterialTheme.typography.labelSmall,
-            color = theme.keyText.copy(alpha = 0.7f),
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            color = keyTextColor.copy(alpha = 0.68f),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(8),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier.weight(1f)
         ) {
             items(activeCategory.emojis) { emoji ->
                 Box(
                     modifier = Modifier
-                        .height(40.dp)
+                        .height(38.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(theme.keyBg.copy(alpha = 0.5f))
                         .clickable { onEmojiTap(emoji) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = emoji, fontSize = 22.sp)
+                    Text(text = emoji, fontSize = 23.sp)
                 }
             }
         }
 
         Spacer(Modifier.height(4.dp))
+        // Bottom row identically aligned to QWERTY Row 4: ABC (1.5) | Space (7.0) | Backspace (1.5)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                onClick = onBackToKeys,
-                shape = RoundedCornerShape(9.dp),
-                color = theme.keySpecialBg
+            KeyCapButton(
+                label = "ABC",
+                theme = theme,
+                keyShape = keyShape,
+                keyTextColor = keyTextColor,
+                accentColor = accentColor,
+                heightDp = bottomKeyH,
+                isSpecial = true,
+                pillStyle = true,
+                fontSizeSp = 13,
+                modifier = Modifier.weight(1.5f),
+                onClick = onBackToKeys
+            )
+            KeyCapButton(
+                label = "English",
+                theme = theme,
+                keyShape = keyShape,
+                keyTextColor = keyTextColor,
+                accentColor = accentColor,
+                heightDp = bottomKeyH,
+                mutedLabel = true,
+                fontSizeSp = 13,
+                modifier = Modifier.weight(7.0f),
+                onClick = onSpaceTap
+            )
+            SpecialIconKey(
+                theme = theme,
+                keyShape = keyShape,
+                accentColor = accentColor,
+                heightDp = bottomKeyH,
+                modifier = Modifier.weight(1.5f),
+                testTag = "emoji_backspace",
+                onClick = onBackspaceTap
             ) {
-                Text(
-                    text = "ABC",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = theme.aiAccentStart,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                Icon(
+                    Icons.AutoMirrored.Filled.Backspace,
+                    contentDescription = "Delete emoji",
+                    tint = keyTextColor,
+                    modifier = Modifier.size(20.dp)
                 )
-            }
-            Surface(
-                onClick = onBackspaceTap,
-                shape = RoundedCornerShape(9.dp),
-                color = theme.keySpecialBg
-            ) {
-                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Backspace,
-                        contentDescription = "Delete emoji",
-                        tint = theme.keyText,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
             }
         }
     }
@@ -1222,9 +1382,10 @@ private fun KeyCapButton(
     keyAlpha: Float = 1f,
     keyTextColor: Color = theme.keyText,
     accentColor: Color = theme.aiAccentStart,
-    heightDp: Int = 44,
+    heightDp: Int = 43,
     isSpecial: Boolean = false,
-    fontSizeSp: Int = 18,
+    pillStyle: Boolean = false,
+    fontSizeSp: Int = 20,
     mutedLabel: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -1238,12 +1399,17 @@ private fun KeyCapButton(
         keyShape.isBorderless -> null
         keyShape.isOutlineOnly -> BorderStroke(1.2.dp, accentColor.copy(alpha = 0.7f))
         keyAlpha < 0.25f -> BorderStroke(0.6.dp, keyTextColor.copy(alpha = 0.25f))
-        else -> BorderStroke(0.8.dp, theme.keyBorder.copy(alpha = 0.65f * keyAlpha.coerceAtLeast(0.4f)))
+        else -> BorderStroke(0.5.dp, theme.keyBorder.copy(alpha = 0.45f * keyAlpha.coerceAtLeast(0.4f)))
+    }
+    val cornerRadius = when {
+        pillStyle && keyShape == KeyShapeStyle.ROUNDED -> 22.dp
+        keyShape == KeyShapeStyle.ROUNDED -> 6.dp
+        else -> keyShape.cornerRadiusDp.dp
     }
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(keyShape.cornerRadiusDp.dp),
+        shape = RoundedCornerShape(cornerRadius),
         color = bgColor,
         border = borderStroke,
         modifier = modifier.height(heightDp.dp)
@@ -1251,10 +1417,9 @@ private fun KeyCapButton(
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = label,
-                fontFamily = if (mutedLabel) null else JetBrainsMonoFontFamily,
                 fontSize = fontSizeSp.sp,
-                fontWeight = if (isSpecial || mutedLabel) FontWeight.Medium else FontWeight.Normal,
-                color = if (mutedLabel) keyTextColor.copy(alpha = 0.68f) else keyTextColor,
+                fontWeight = if (isSpecial && label.length > 1) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (mutedLabel) keyTextColor.copy(alpha = 0.62f) else keyTextColor,
                 maxLines = 1
             )
         }
@@ -1267,7 +1432,7 @@ private fun SpecialIconKey(
     keyShape: KeyShapeStyle,
     keyAlpha: Float = 1f,
     accentColor: Color = theme.aiAccentStart,
-    heightDp: Int = 44,
+    heightDp: Int = 43,
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     testTag: String,
@@ -1284,12 +1449,13 @@ private fun SpecialIconKey(
         highlighted -> BorderStroke(1.dp, accentColor.copy(alpha = 0.8f))
         keyShape.isBorderless -> null
         keyShape.isOutlineOnly -> BorderStroke(1.2.dp, accentColor.copy(alpha = 0.7f))
-        else -> BorderStroke(0.8.dp, theme.keyBorder.copy(alpha = 0.65f * keyAlpha.coerceAtLeast(0.4f)))
+        else -> BorderStroke(0.5.dp, theme.keyBorder.copy(alpha = 0.45f * keyAlpha.coerceAtLeast(0.4f)))
     }
+    val cornerRadius = if (keyShape == KeyShapeStyle.ROUNDED) 6.dp else keyShape.cornerRadiusDp.dp
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(keyShape.cornerRadiusDp.dp),
+        shape = RoundedCornerShape(cornerRadius),
         color = bgColor,
         border = borderStroke,
         modifier = modifier

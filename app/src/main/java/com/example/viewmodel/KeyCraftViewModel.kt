@@ -45,6 +45,7 @@ private const val TAG = "KeyCraftViewModel"
 enum class KeyboardDeckMode {
     QWERTY,
     SYMBOLS,
+    NUMPAD,
     EMOJI,
     SNIPPETS,
     AI_MENU,
