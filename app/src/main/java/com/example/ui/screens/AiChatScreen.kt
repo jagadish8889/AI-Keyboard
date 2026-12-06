@@ -380,7 +380,7 @@ fun AiChatScreen(
             }
         }
 
-        // Error Banner
+        // Error Banner with Retry
         chatState.errorMessage?.let { err ->
             Surface(
                 color = CoralAlert.copy(alpha = 0.16f),
@@ -390,12 +390,36 @@ fun AiChatScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CoralAlert,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CoralAlert,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (chatState.lastFailedPrompt != null) {
+                        Surface(
+                            onClick = { viewModel.retryLastChatMessage() },
+                            shape = RoundedCornerShape(8.dp),
+                            color = CoralAlert.copy(alpha = 0.22f),
+                            modifier = Modifier.testTag("chat_retry_button")
+                        ) {
+                            Text(
+                                text = "Retry",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CoralAlert,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 

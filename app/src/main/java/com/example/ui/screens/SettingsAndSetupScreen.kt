@@ -82,14 +82,25 @@ import com.example.viewmodel.ServerAccountViewModel
 fun SettingsAndSetupScreen(
     viewModel: KeyCraftViewModel,
     accountViewModel: ServerAccountViewModel,
+    onOpenPlans: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val authState by accountViewModel.authState.collectAsStateWithLifecycle()
+    val plansState by accountViewModel.plansState.collectAsStateWithLifecycle()
     val notificationsFeed by accountViewModel.notifications.collectAsStateWithLifecycle()
     val apiKeys by accountViewModel.apiKeys.collectAsStateWithLifecycle()
     val createdApiKey by accountViewModel.createdApiKey.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    val themeEditorStatus = plansState.overview?.themeEditor ?: authState.currentUser?.themeEditor
+    val currentPlan = plansState.overview?.currentPlan
+    val hasPhotoThemeSubscription = themeEditorStatus?.canUse == true ||
+        themeEditorStatus?.unlocked == true ||
+        themeEditorStatus?.viaPlan == true ||
+        themeEditorStatus?.inTrial == true ||
+        (currentPlan != null && !currentPlan.isFree && currentPlan.status.equals("active", ignoreCase = true)) ||
+        prefs.themeEditorUnlockedCache
 
     var backendUrlInput by remember(prefs.customBackendBaseUrl) { mutableStateOf(prefs.customBackendBaseUrl) }
     var isImeEnabled by remember { mutableStateOf(false) }
@@ -507,45 +518,33 @@ fun SettingsAndSetupScreen(
             }
         }
 
-        // 5. TYPING PREFERENCES
+        // 4B. SUBSCRIPTION-GATED PHOTO & CUSTOM THEME STUDIO
         item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Typing & Interface Preferences", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
+            PhotoThemeStudioCard(
+                prefs = prefs,
+                themeEditorStatus = themeEditorStatus,
+                isSubscriptionUnlocked = hasPhotoThemeSubscription,
+                isUnlocking = plansState.actionInProgress,
+                viewModel = viewModel,
+                onUnlockThemeEditor = { accountViewModel.unlockThemeEditor() },
+                onOpenPlans = onOpenPlans
+            )
+        }
 
-                    PreferenceSwitchRow(
-                        title = "App Dark Theme",
-                        subtitle = "Obsidian Slate dark canvas vs Frost Studio daylight",
-                        checked = prefs.appDarkMode,
-                        onCheckedChange = { viewModel.setAppDarkMode(it) }
-                    )
-                    PreferenceSwitchRow(
-                        title = "Tactile Haptic Feedback",
-                        subtitle = "Crisp vibration feedback on every keycap & AI action",
-                        checked = prefs.hapticFeedback,
-                        onCheckedChange = { viewModel.setHapticFeedback(it) }
-                    )
-                    PreferenceSwitchRow(
-                        title = "Dedicated Number Row",
-                        subtitle = "Always show digits 1-0 above the QWERTY keys",
-                        checked = prefs.showNumberRow,
-                        onCheckedChange = { viewModel.setShowNumberRow(it) }
-                    )
-                    PreferenceSwitchRow(
-                        title = "Auto-Capitalization",
-                        subtitle = "Automatically capitalize after sentence punctuation",
-                        checked = prefs.autoCapitalize,
-                        onCheckedChange = { viewModel.setAutoCapitalize(it) }
-                    )
-                }
-            }
+        // 5. KEYBOARD SIZE, SHAPE, SOUND & VIBRATION INTENSITY
+        item {
+            KeyboardCustomizationCard(
+                prefs = prefs,
+                viewModel = viewModel
+            )
+        }
+
+        // 5B. PRO TYPING CONTROLS (ONE-HANDED, CURSOR SWIPE, DOUBLE-SPACE PERIOD, LONG-PRESS SYMBOLS)
+        item {
+            ProKeyboardFeaturesCard(
+                prefs = prefs,
+                viewModel = viewModel
+            )
         }
 
         // 6. USER API KEYS MANAGER (/api/keys.php)
@@ -719,27 +718,5 @@ fun SettingsAndSetupScreen(
                 TextButton(onClick = { showCreateKeyDialog = false }) { Text("Cancel") }
             }
         )
-    }
-}
-
-@Composable
-private fun PreferenceSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

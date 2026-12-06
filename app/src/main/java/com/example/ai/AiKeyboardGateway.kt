@@ -202,9 +202,16 @@ class PhpServerAiKeyboardGateway(
         userMessage: String,
         onDelta: (accumulated: String) -> Unit
     ): String {
+        val mappedAssistantType = when (persona) {
+            ChatPersona.EMAIL_PRO -> "email_assistant"
+            ChatPersona.WRITING_COACH -> "english_teacher"
+            ChatPersona.LANGUAGE_TUTOR -> "english_teacher"
+            ChatPersona.CODE_HELPER -> "coding_assistant"
+            ChatPersona.ASSISTANT, ChatPersona.SOCIAL_CREATOR -> ""
+        }
         val reply = api.aiChat(
             message = userMessage,
-            assistantType = persona.id,
+            assistantType = mappedAssistantType,
             systemPrompt = persona.systemPrompt,
             history = history
         ).trim()

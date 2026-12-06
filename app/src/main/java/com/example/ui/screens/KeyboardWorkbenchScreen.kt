@@ -479,8 +479,7 @@ fun KeyboardWorkbenchScreen(
         AiKeyboardDock(
             uiState = uiState,
             theme = keyboardTheme,
-            showNumberRow = prefs.showNumberRow,
-            hapticEnabled = prefs.hapticFeedback,
+            prefs = prefs,
             allTones = allTones,
             selectedTargetCodes = prefs.selectedTranslateCodes,
             pinnedLanguageCodes = prefs.pinnedLanguageCodes,
@@ -505,7 +504,8 @@ fun KeyboardWorkbenchScreen(
             onInsertText = { viewModel.applyAiTextInsert(it) },
             onCopyText = { copyToClipboard(it) },
             onRegenerateAi = { viewModel.regenerateLastKeyboardAction() },
-            onDismissAiResult = { viewModel.dismissAiResult() }
+            onDismissAiResult = { viewModel.dismissAiResult() },
+            onSetOneHandedMode = { viewModel.setOneHandedMode(it) }
         )
     }
 

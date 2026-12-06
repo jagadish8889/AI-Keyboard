@@ -24,6 +24,7 @@ import com.example.data.model.SubscriptionPlan
 import com.example.data.model.ThemeEditorStatus
 import com.example.data.model.UserAddonPurchase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -115,27 +116,56 @@ class VjpBackendClient(
             else -> reqBuilder.get()
         }
 
-        client.newCall(reqBuilder.build()).execute().use { response ->
-            val raw = response.body?.string().orEmpty().trim()
-            val parsed = try {
-                if (raw.startsWith("{")) JSONObject(raw) else JSONObject()
-            } catch (_: Exception) {
-                JSONObject()
-            }
+        val maxAttempts = if (method.equals("GET", ignoreCase = true) || endpoint.endsWith("chat.php") ||
+            endpoint.endsWith("generate.php") || endpoint.endsWith("tone.php") ||
+            endpoint.endsWith("reply.php") || endpoint.endsWith("translate.php") ||
+            endpoint.endsWith("rephrase.php") || endpoint.endsWith("expand.php") ||
+            endpoint.endsWith("shorten.php") || endpoint.endsWith("summarize.php")
+        ) 2 else 1
 
-            val isSuccess = parsed.optBoolean("success", response.isSuccessful)
-            if (!response.isSuccessful || !isSuccess) {
+        var lastException: ServerApiException? = null
+        for (attempt in 1..maxAttempts) {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                val raw = response.body?.string().orEmpty().trim()
+                val parsed = try {
+                    if (raw.startsWith("{")) JSONObject(raw) else JSONObject()
+                } catch (_: Exception) {
+                    JSONObject()
+                }
+
+                val isSuccess = parsed.optBoolean("success", response.isSuccessful)
+                if (response.isSuccessful && isSuccess) {
+                    return@withContext parsed
+                }
+
                 val errMsg = parsed.optString("error")
                     .ifBlank { parsed.optString("message") }
                     .ifBlank {
                         if (raw.isNotBlank() && !raw.startsWith("<")) raw.take(180)
                         else "Server error (HTTP ${response.code})"
                     }
-                throw ServerApiException(response.code, errMsg, isUnauthorized = response.code == 401)
-            }
 
-            parsed
+                val friendlyMsg = if (response.code == 503 && errMsg.contains("HTTP 500", ignoreCase = true)) {
+                    "$errMsg. Your backend server's configured upstream AI API returned an internal error (500) — check the AI provider settings on your server or tap Retry."
+                } else {
+                    errMsg
+                }
+
+                lastException = ServerApiException(
+                    statusCode = response.code,
+                    message = friendlyMsg,
+                    isUnauthorized = response.code == 401
+                )
+
+                // Retry once on transient 502/503/504 errors (PHP backend only increments quota on success)
+                if (attempt < maxAttempts && response.code in listOf(502, 503, 504)) {
+                    delay(750L)
+                } else {
+                    throw lastException!!
+                }
+            }
         }
+        throw lastException ?: ServerApiException(500, "Unknown server error")
     }
 
     // ==================== AUTH ENDPOINTS ====================
@@ -341,24 +371,74 @@ class VjpBackendClient(
         systemPrompt: String,
         history: List<Pair<Boolean, String>>
     ): String {
+        val cleanHistory = sanitizeAlternatingHistory(history)
         val historyArray = JSONArray().apply {
-            history.takeLast(16).forEach { (isUser, content) ->
+            cleanHistory.forEach { (isUser, content) ->
                 put(
                     JSONObject().apply {
                         put("role", if (isUser) "user" else "assistant")
-                        put("content", content)
+                        put("content", content.take(800))
                     }
                 )
             }
         }
         val body = JSONObject().apply {
-            put("message", message)
-            put("assistant_type", assistantType)
-            put("system_prompt", systemPrompt)
+            put("message", message.trim())
+            if (assistantType.isNotBlank()) put("assistant_type", assistantType.trim())
+            if (systemPrompt.isNotBlank()) put("system_prompt", systemPrompt.trim().take(600))
             put("history", historyArray)
         }
-        val json = executeRequest("/chat.php", "POST", body)
-        return json.optJSONObject("data")?.optString("message").orEmpty()
+
+        return try {
+            val json = executeRequest("/chat.php", "POST", body)
+            json.optJSONObject("data")?.optString("message").orEmpty()
+        } catch (e: ServerApiException) {
+            // Some upstream custom LLM APIs reject multi-turn history or custom system_prompt with HTTP 500.
+            // If we sent extra context, retry once with a minimal single-turn payload before failing.
+            val hadExtraContext = cleanHistory.isNotEmpty() || systemPrompt.isNotBlank() || assistantType.isNotBlank()
+            if (e.statusCode >= 500 && hadExtraContext) {
+                Log.w(TAG, "chat.php returned ${e.statusCode}; retrying with minimal single-turn payload")
+                val minimalBody = JSONObject().apply {
+                    put("message", message.trim())
+                    put("assistant_type", "")
+                    put("system_prompt", "")
+                    put("history", JSONArray())
+                }
+                val fallbackJson = executeRequest("/chat.php", "POST", minimalBody)
+                fallbackJson.optJSONObject("data")?.optString("message").orEmpty()
+            } else {
+                throw e
+            }
+        }
+    }
+
+    /**
+     * Ensures chat history strictly alternates user -> assistant pairs and never ends with an
+     * unanswered user turn (which causes HTTP 400/500 on many upstream LLM APIs).
+     */
+    private fun sanitizeAlternatingHistory(rawHistory: List<Pair<Boolean, String>>): List<Pair<Boolean, String>> {
+        val cleaned = mutableListOf<Pair<Boolean, String>>()
+        for ((isUser, content) in rawHistory.takeLast(12)) {
+            val text = content.trim()
+            if (text.isEmpty()) continue
+            if (cleaned.isEmpty()) {
+                if (!isUser) continue // Always start history with a user message
+                cleaned.add(true to text)
+            } else {
+                val lastIsUser = cleaned.last().first
+                if (lastIsUser == isUser) {
+                    // Replace consecutive duplicate-role turn to preserve strict alternation
+                    cleaned[cleaned.lastIndex] = isUser to text
+                } else {
+                    cleaned.add(isUser to text)
+                }
+            }
+        }
+        // History sent to chat.php must end on an assistant turn because chat.php appends the new user message
+        while (cleaned.isNotEmpty() && cleaned.last().first) {
+            cleaned.removeAt(cleaned.lastIndex)
+        }
+        return cleaned.takeLast(6)
     }
 
     suspend fun fetchAssistants(): List<ServerAssistant> {

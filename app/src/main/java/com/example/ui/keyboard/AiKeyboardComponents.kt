@@ -1,11 +1,11 @@
 package com.example.ui.keyboard
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,32 +40,48 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardCapslock
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.CustomThemeSwatches
+import com.example.ui.theme.KeyboardPhotoStorage
+import com.example.data.local.KeyboardPreferences
 import com.example.data.local.SavedSnippetEntity
 import com.example.data.model.AiAction
 import com.example.data.model.CountryLanguage
+import com.example.data.model.EmojiCatalog
+import com.example.data.model.KeyShapeStyle
 import com.example.data.model.KeyboardAiResult
 import com.example.data.model.ToneOption
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.KeyboardThemePreset
 import com.example.viewmodel.KeyboardDeckMode
 import com.example.viewmodel.KeyboardUiState
+import kotlin.math.roundToInt
 
 private val NUMBER_ROW = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 private val QWERTY_ROW_1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
@@ -76,19 +92,11 @@ private val SYMBOLS_ROW_1 = listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", 
 private val SYMBOLS_ROW_2 = listOf("*", "\"", "'", ":", ";", "!", "?", "~", "%")
 private val SYMBOLS_ROW_3 = listOf("=", "[", "]", "{", "}", "\\", "|")
 
-private val QUICK_EMOJIS = listOf(
-    "😀", "😊", "😂", "🤩", "😍", "😉", "😎", "🥳",
-    "🙏", "👍", "🔥", "✨", "🚀", "❤️", "🎉", "💡",
-    "💼", "📧", "📅", "✅", "⚡", "🌍", "🤝", "👏",
-    "😅", "🤔", "😢", "😤", "😏", "🫶", "🙌", "⭐"
-)
-
 @Composable
 fun AiKeyboardDock(
     uiState: KeyboardUiState,
     theme: KeyboardThemePreset,
-    showNumberRow: Boolean,
-    hapticEnabled: Boolean,
+    prefs: KeyboardPreferences,
     allTones: List<ToneOption>,
     selectedTargetCodes: List<String>,
     pinnedLanguageCodes: List<String>,
@@ -114,13 +122,47 @@ fun AiKeyboardDock(
     onCopyText: (String) -> Unit,
     onRegenerateAi: () -> Unit,
     onDismissAiResult: () -> Unit,
+    onSetOneHandedMode: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
-    fun triggerHaptic() {
-        if (hapticEnabled) {
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    val keyShape = remember(prefs.keyShapeStyle) { KeyShapeStyle.fromId(prefs.keyShapeStyle) }
+    val photoBitmap = remember(
+        prefs.photoBackgroundPath,
+        prefs.photoBackgroundUpdatedAt,
+        prefs.themeEditorUnlockedCache
+    ) {
+        if (prefs.hasActivePhotoTheme) {
+            KeyboardPhotoStorage.loadBitmap(prefs.photoBackgroundPath)?.asImageBitmap()
+        } else {
+            null
         }
+    }
+    val hasPhoto = photoBitmap != null
+    val customUnlocked = prefs.themeEditorUnlockedCache
+    val effectiveKeyAlpha = if (customUnlocked && hasPhoto) prefs.keyOpacity else if (customUnlocked) prefs.keyOpacity.coerceAtLeast(0.45f) else 1f
+    val effectiveKeyText = if (customUnlocked) {
+        CustomThemeSwatches.toComposeColorOrNull(prefs.customKeyTextColorHex) ?: theme.keyText
+    } else {
+        theme.keyText
+    }
+    val effectiveAccent = if (customUnlocked) {
+        CustomThemeSwatches.toComposeColorOrNull(prefs.customAccentColorHex) ?: theme.aiAccentStart
+    } else {
+        theme.aiAccentStart
+    }
+
+    fun triggerFeedback(soundType: KeySoundType = KeySoundType.STANDARD) {
+        KeyboardFeedbackHelper.triggerKeyFeedback(
+            context = context,
+            view = view,
+            hapticEnabled = prefs.hapticFeedback,
+            vibrationIntensity = prefs.vibrationIntensity,
+            soundEnabled = prefs.soundEnabled,
+            soundVolume = prefs.soundVolume,
+            soundType = soundType
+        )
     }
 
     val isAiDeckOpen = uiState.deckMode in listOf(
@@ -130,180 +172,304 @@ fun AiKeyboardDock(
         KeyboardDeckMode.ASK_AI
     )
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .background(theme.boardBg)
             .border(width = 1.dp, color = theme.keyBorder.copy(alpha = 0.55f))
     ) {
-        // Live AI Result Preview Panel directly above the keyboard toolbar when active
-        if (uiState.aiResult !is KeyboardAiResult.Idle) {
-            AiResultPreviewCard(
-                result = uiState.aiResult,
-                theme = theme,
-                onReplace = onReplaceDraft,
-                onInsert = onInsertText,
-                onCopy = onCopyText,
-                onRegenerate = onRegenerateAi,
-                onDismiss = onDismissAiResult
+        if (photoBitmap != null) {
+            Image(
+                bitmap = photoBitmap,
+                contentDescription = "Custom keyboard photo background",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = prefs.photoBackgroundDim))
             )
         }
 
-        // Top Keyboard Utility Bar — with prominent AI Button on the TOP RIGHT!
-        KeyboardTopToolbar(
-            deckMode = uiState.deckMode,
-            isAiDeckOpen = isAiDeckOpen,
-            canUndo = uiState.undoStack.isNotEmpty(),
-            selectedLangCount = selectedTargetCodes.size,
-            theme = theme,
-            onUndo = {
-                triggerHaptic()
-                onUndo()
-            },
-            onSetDeckMode = { mode ->
-                triggerHaptic()
-                onSetDeckMode(mode)
-            },
-            onQuickAction = { action ->
-                triggerHaptic()
-                onTriggerAiAction(action)
-            },
-            onToggleAiDeck = {
-                triggerHaptic()
-                onToggleAiDeck()
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Live AI Result Preview Panel directly above the keyboard toolbar when active
+            if (uiState.aiResult !is KeyboardAiResult.Idle) {
+                AiResultPreviewCard(
+                    result = uiState.aiResult,
+                    theme = theme,
+                    onReplace = onReplaceDraft,
+                    onInsert = onInsertText,
+                    onCopy = onCopyText,
+                    onRegenerate = onRegenerateAi,
+                    onDismiss = onDismissAiResult
+                )
             }
-        )
 
-        // Main Keyboard Surface (smooth switch between Keys, Symbols, Emoji, Snippets, and AI Decks)
-        AnimatedContent(
-            targetState = uiState.deckMode,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "keyboard_deck_transition"
-        ) { mode ->
-            when (mode) {
-                KeyboardDeckMode.QWERTY -> QwertyKeysDeck(
-                    theme = theme,
-                    showNumberRow = showNumberRow,
-                    isShifted = uiState.isShifted,
-                    isCapsLock = uiState.isCapsLock,
-                    onKeyTap = { ch ->
-                        triggerHaptic()
-                        onTypeChar(ch)
-                    },
-                    onShiftTap = {
-                        triggerHaptic()
-                        onToggleShift()
-                    },
-                    onBackspaceTap = {
-                        triggerHaptic()
-                        onBackspace()
-                    },
-                    onSymbolsTap = {
-                        triggerHaptic()
-                        onSetDeckMode(KeyboardDeckMode.SYMBOLS)
-                    },
-                    onEmojiTap = {
-                        triggerHaptic()
-                        onSetDeckMode(KeyboardDeckMode.EMOJI)
-                    },
-                    onSpaceTap = {
-                        triggerHaptic()
-                        onSpace()
-                    },
-                    onEnterTap = {
-                        triggerHaptic()
-                        onEnter()
+            // Top Keyboard Utility Bar — with prominent AI Button on the TOP RIGHT!
+            KeyboardTopToolbar(
+                deckMode = uiState.deckMode,
+                isAiDeckOpen = isAiDeckOpen,
+                canUndo = uiState.undoStack.isNotEmpty(),
+                selectedLangCount = selectedTargetCodes.size,
+                theme = theme,
+                hasPhotoBg = hasPhoto,
+                accentOverride = effectiveAccent,
+                onUndo = {
+                    triggerFeedback()
+                    onUndo()
+                },
+                onSetDeckMode = { mode ->
+                    triggerFeedback()
+                    onSetDeckMode(mode)
+                },
+                onQuickAction = { action ->
+                    triggerFeedback()
+                    onTriggerAiAction(action)
+                },
+                onToggleAiDeck = {
+                    triggerFeedback()
+                    onToggleAiDeck()
+                }
+            )
+
+            // Main Keyboard Surface with optional One-Handed Mode side rail
+            val oneHanded = prefs.oneHandedMode
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (oneHanded == "right") {
+                    OneHandedSideRail(
+                        isDockedRight = true,
+                        accent = effectiveAccent,
+                        iconTint = effectiveKeyText,
+                        onExpand = {
+                            triggerFeedback()
+                            onSetOneHandedMode("off")
+                        },
+                        onFlipSide = {
+                            triggerFeedback()
+                            onSetOneHandedMode("left")
+                        }
+                    )
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    AnimatedContent(
+                        targetState = uiState.deckMode,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "keyboard_deck_transition"
+                    ) { mode ->
+                        when (mode) {
+                            KeyboardDeckMode.QWERTY -> QwertyKeysDeck(
+                                theme = theme,
+                                showNumberRow = prefs.showNumberRow,
+                                heightScale = prefs.keyboardHeightScale,
+                                fontScale = prefs.keyFontScale,
+                                keyShape = keyShape,
+                                keyAlpha = effectiveKeyAlpha,
+                                keyTextColor = effectiveKeyText,
+                                accentColor = effectiveAccent,
+                                isShifted = uiState.isShifted,
+                                isCapsLock = uiState.isCapsLock,
+                                onKeyTap = { ch ->
+                                    triggerFeedback(KeySoundType.STANDARD)
+                                    onTypeChar(ch)
+                                },
+                                onShiftTap = {
+                                    triggerFeedback(KeySoundType.STANDARD)
+                                    onToggleShift()
+                                },
+                                onBackspaceTap = {
+                                    triggerFeedback(KeySoundType.DELETE)
+                                    onBackspace()
+                                },
+                                onSymbolsTap = {
+                                    triggerFeedback(KeySoundType.STANDARD)
+                                    onSetDeckMode(KeyboardDeckMode.SYMBOLS)
+                                },
+                                onEmojiTap = {
+                                    triggerFeedback(KeySoundType.STANDARD)
+                                    onSetDeckMode(KeyboardDeckMode.EMOJI)
+                                },
+                                onSpaceTap = {
+                                    triggerFeedback(KeySoundType.SPACE)
+                                    onSpace()
+                                },
+                                onEnterTap = {
+                                    triggerFeedback(KeySoundType.RETURN)
+                                    onEnter()
+                                }
+                            )
+
+                            KeyboardDeckMode.SYMBOLS -> SymbolsKeysDeck(
+                                theme = theme,
+                                heightScale = prefs.keyboardHeightScale,
+                                fontScale = prefs.keyFontScale,
+                                keyShape = keyShape,
+                                keyAlpha = effectiveKeyAlpha,
+                                keyTextColor = effectiveKeyText,
+                                accentColor = effectiveAccent,
+                                onKeyTap = { ch ->
+                                    triggerFeedback(KeySoundType.STANDARD)
+                                    onTypeChar(ch)
+                                },
+                                onBackspaceTap = {
+                                    triggerFeedback(KeySoundType.DELETE)
+                                    onBackspace()
+                                },
+                                onAlphaTap = {
+                                    triggerFeedback(KeySoundType.STANDARD)
+                                    onSetDeckMode(KeyboardDeckMode.QWERTY)
+                                },
+                                onSpaceTap = {
+                                    triggerFeedback(KeySoundType.SPACE)
+                                    onSpace()
+                                },
+                                onEnterTap = {
+                                    triggerFeedback(KeySoundType.RETURN)
+                                    onEnter()
+                                }
+                            )
+
+                            KeyboardDeckMode.EMOJI -> EmojiDeck(
+                                theme = theme,
+                                heightScale = prefs.keyboardHeightScale,
+                                onEmojiTap = { emoji ->
+                                    triggerFeedback(KeySoundType.STANDARD)
+                                    onInsertText(emoji)
+                                },
+                                onBackspaceTap = {
+                                    triggerFeedback(KeySoundType.DELETE)
+                                    onBackspace()
+                                },
+                                onBackToKeys = {
+                                    triggerFeedback()
+                                    onSetDeckMode(KeyboardDeckMode.QWERTY)
+                                }
+                            )
+
+                            KeyboardDeckMode.SNIPPETS -> SnippetsDeck(
+                                theme = theme,
+                                snippets = savedSnippets,
+                                onSelectSnippet = { text ->
+                                    triggerFeedback()
+                                    onInsertText(text)
+                                },
+                                onBackToKeys = { onSetDeckMode(KeyboardDeckMode.QWERTY) }
+                            )
+
+                            KeyboardDeckMode.AI_MENU -> AiActionMenuDeck(
+                                theme = theme,
+                                onSelectAction = { action ->
+                                    triggerFeedback()
+                                    onTriggerAiAction(action)
+                                },
+                                onBackToKeys = { onSetDeckMode(KeyboardDeckMode.QWERTY) }
+                            )
+
+                            KeyboardDeckMode.TONE_PICKER -> ToneChangerDeck(
+                                theme = theme,
+                                tones = allTones,
+                                onSelectTone = { tone ->
+                                    triggerFeedback()
+                                    onSelectTone(tone)
+                                },
+                                onAddCustomTone = onOpenAddCustomTone,
+                                onBackToAiMenu = { onSetDeckMode(KeyboardDeckMode.AI_MENU) }
+                            )
+
+                            KeyboardDeckMode.TRANSLATE_PICKER -> MultiTranslateDeck(
+                                theme = theme,
+                                selectedCodes = selectedTargetCodes,
+                                pinnedCodes = pinnedLanguageCodes,
+                                onToggleLanguage = { code ->
+                                    triggerFeedback()
+                                    onToggleTargetLanguage(code)
+                                },
+                                onTogglePin = onTogglePinLanguage,
+                                onTranslateNow = { langs ->
+                                    triggerFeedback()
+                                    onRunMultiTranslate(langs)
+                                },
+                                onBackToAiMenu = { onSetDeckMode(KeyboardDeckMode.AI_MENU) }
+                            )
+
+                            KeyboardDeckMode.ASK_AI -> AskAiDeck(
+                                theme = theme,
+                                query = uiState.askAiQuery,
+                                onQueryChange = onAskAiQueryChange,
+                                onSubmit = { q ->
+                                    triggerFeedback()
+                                    onRunAskAi(q)
+                                },
+                                onBackToAiMenu = { onSetDeckMode(KeyboardDeckMode.AI_MENU) }
+                            )
+                        }
                     }
-                )
+                }
 
-                KeyboardDeckMode.SYMBOLS -> SymbolsKeysDeck(
-                    theme = theme,
-                    onKeyTap = { ch ->
-                        triggerHaptic()
-                        onTypeChar(ch)
-                    },
-                    onBackspaceTap = {
-                        triggerHaptic()
-                        onBackspace()
-                    },
-                    onAlphaTap = {
-                        triggerHaptic()
-                        onSetDeckMode(KeyboardDeckMode.QWERTY)
-                    },
-                    onSpaceTap = {
-                        triggerHaptic()
-                        onSpace()
-                    },
-                    onEnterTap = {
-                        triggerHaptic()
-                        onEnter()
-                    }
-                )
+                if (oneHanded == "left") {
+                    OneHandedSideRail(
+                        isDockedRight = false,
+                        accent = effectiveAccent,
+                        iconTint = effectiveKeyText,
+                        onExpand = {
+                            triggerFeedback()
+                            onSetOneHandedMode("off")
+                        },
+                        onFlipSide = {
+                            triggerFeedback()
+                            onSetOneHandedMode("right")
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
 
-                KeyboardDeckMode.EMOJI -> EmojiDeck(
-                    theme = theme,
-                    onEmojiTap = { emoji ->
-                        triggerHaptic()
-                        onInsertText(emoji)
-                    },
-                    onBackToKeys = { onSetDeckMode(KeyboardDeckMode.QWERTY) }
+@Composable
+private fun OneHandedSideRail(
+    isDockedRight: Boolean,
+    accent: Color,
+    iconTint: Color,
+    onExpand: () -> Unit,
+    onFlipSide: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(54.dp)
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            onClick = onExpand,
+            shape = CircleShape,
+            color = accent.copy(alpha = 0.22f),
+            border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+            modifier = Modifier.size(40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Default.OpenInFull,
+                    contentDescription = "Expand keyboard to full width",
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
                 )
-
-                KeyboardDeckMode.SNIPPETS -> SnippetsDeck(
-                    theme = theme,
-                    snippets = savedSnippets,
-                    onSelectSnippet = { text ->
-                        triggerHaptic()
-                        onInsertText(text)
-                    },
-                    onBackToKeys = { onSetDeckMode(KeyboardDeckMode.QWERTY) }
-                )
-
-                KeyboardDeckMode.AI_MENU -> AiActionMenuDeck(
-                    theme = theme,
-                    onSelectAction = { action ->
-                        triggerHaptic()
-                        onTriggerAiAction(action)
-                    },
-                    onBackToKeys = { onSetDeckMode(KeyboardDeckMode.QWERTY) }
-                )
-
-                KeyboardDeckMode.TONE_PICKER -> ToneChangerDeck(
-                    theme = theme,
-                    tones = allTones,
-                    onSelectTone = { tone ->
-                        triggerHaptic()
-                        onSelectTone(tone)
-                    },
-                    onAddCustomTone = onOpenAddCustomTone,
-                    onBackToAiMenu = { onSetDeckMode(KeyboardDeckMode.AI_MENU) }
-                )
-
-                KeyboardDeckMode.TRANSLATE_PICKER -> MultiTranslateDeck(
-                    theme = theme,
-                    selectedCodes = selectedTargetCodes,
-                    pinnedCodes = pinnedLanguageCodes,
-                    onToggleLanguage = { code ->
-                        triggerHaptic()
-                        onToggleTargetLanguage(code)
-                    },
-                    onTogglePin = onTogglePinLanguage,
-                    onTranslateNow = { langs ->
-                        triggerHaptic()
-                        onRunMultiTranslate(langs)
-                    },
-                    onBackToAiMenu = { onSetDeckMode(KeyboardDeckMode.AI_MENU) }
-                )
-
-                KeyboardDeckMode.ASK_AI -> AskAiDeck(
-                    theme = theme,
-                    query = uiState.askAiQuery,
-                    onQueryChange = onAskAiQueryChange,
-                    onSubmit = { q ->
-                        triggerHaptic()
-                        onRunAskAi(q)
-                    },
-                    onBackToAiMenu = { onSetDeckMode(KeyboardDeckMode.AI_MENU) }
+            }
+        }
+        Surface(
+            onClick = onFlipSide,
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.12f),
+            modifier = Modifier.size(40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isDockedRight) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Switch one-handed side",
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
@@ -317,6 +483,8 @@ private fun KeyboardTopToolbar(
     canUndo: Boolean,
     selectedLangCount: Int,
     theme: KeyboardThemePreset,
+    hasPhotoBg: Boolean = false,
+    accentOverride: Color = theme.aiAccentStart,
     onUndo: () -> Unit,
     onSetDeckMode: (KeyboardDeckMode) -> Unit,
     onQuickAction: (AiAction) -> Unit,
@@ -325,7 +493,7 @@ private fun KeyboardTopToolbar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(theme.toolbarBg)
+            .background(if (hasPhotoBg) theme.toolbarBg.copy(alpha = 0.62f) else theme.toolbarBg)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -409,7 +577,7 @@ private fun KeyboardTopToolbar(
         Spacer(modifier = Modifier.width(8.dp))
 
         // RIGHT SIDE PROMINENT AI BUTTON (Explicit user requirement!)
-        val aiBrush = Brush.horizontalGradient(listOf(theme.aiAccentStart, theme.aiAccentEnd))
+        val aiBrush = Brush.horizontalGradient(listOf(accentOverride, theme.aiAccentEnd))
         Surface(
             onClick = onToggleAiDeck,
             shape = RoundedCornerShape(14.dp),
@@ -514,6 +682,12 @@ private fun QuickToolPill(
 private fun QwertyKeysDeck(
     theme: KeyboardThemePreset,
     showNumberRow: Boolean,
+    heightScale: Float,
+    fontScale: Float,
+    keyShape: KeyShapeStyle,
+    keyAlpha: Float,
+    keyTextColor: Color,
+    accentColor: Color,
     isShifted: Boolean,
     isCapsLock: Boolean,
     onKeyTap: (String) -> Unit,
@@ -524,6 +698,11 @@ private fun QwertyKeysDeck(
     onSpaceTap: () -> Unit,
     onEnterTap: () -> Unit
 ) {
+    val keyH = (44f * heightScale).roundToInt().coerceIn(34, 62)
+    val numH = (34f * heightScale).roundToInt().coerceIn(28, 48)
+    val letterSp = (18f * fontScale).roundToInt().coerceIn(13, 25)
+    val smallSp = (13f * fontScale).roundToInt().coerceIn(10, 18)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -539,7 +718,12 @@ private fun QwertyKeysDeck(
                     KeyCapButton(
                         label = digit,
                         theme = theme,
-                        heightDp = 34,
+                        keyShape = keyShape,
+                        keyAlpha = keyAlpha,
+                        keyTextColor = keyTextColor,
+                        accentColor = accentColor,
+                        heightDp = numH,
+                        fontSizeSp = smallSp + 1,
                         isSpecial = true,
                         modifier = Modifier.weight(1f),
                         onClick = { onKeyTap(digit) }
@@ -558,6 +742,12 @@ private fun QwertyKeysDeck(
                 KeyCapButton(
                     label = shown,
                     theme = theme,
+                    keyShape = keyShape,
+                    keyAlpha = keyAlpha,
+                    keyTextColor = keyTextColor,
+                    accentColor = accentColor,
+                    heightDp = keyH,
+                    fontSizeSp = letterSp,
                     modifier = Modifier.weight(1f),
                     onClick = { onKeyTap(ch) }
                 )
@@ -576,6 +766,12 @@ private fun QwertyKeysDeck(
                 KeyCapButton(
                     label = shown,
                     theme = theme,
+                    keyShape = keyShape,
+                    keyAlpha = keyAlpha,
+                    keyTextColor = keyTextColor,
+                    accentColor = accentColor,
+                    heightDp = keyH,
+                    fontSizeSp = letterSp,
                     modifier = Modifier.weight(1f),
                     onClick = { onKeyTap(ch) }
                 )
@@ -589,6 +785,10 @@ private fun QwertyKeysDeck(
         ) {
             SpecialIconKey(
                 theme = theme,
+                keyShape = keyShape,
+                keyAlpha = keyAlpha,
+                accentColor = accentColor,
+                heightDp = keyH,
                 highlighted = isShifted || isCapsLock,
                 modifier = Modifier.weight(1.4f),
                 testTag = "key_shift",
@@ -597,7 +797,7 @@ private fun QwertyKeysDeck(
                 Icon(
                     imageVector = if (isCapsLock) Icons.Default.KeyboardCapslock else Icons.Outlined.ArrowUpward,
                     contentDescription = "Shift",
-                    tint = if (isShifted || isCapsLock) theme.aiAccentStart else theme.keyText,
+                    tint = if (isShifted || isCapsLock) accentColor else keyTextColor,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -607,6 +807,12 @@ private fun QwertyKeysDeck(
                 KeyCapButton(
                     label = shown,
                     theme = theme,
+                    keyShape = keyShape,
+                    keyAlpha = keyAlpha,
+                    keyTextColor = keyTextColor,
+                    accentColor = accentColor,
+                    heightDp = keyH,
+                    fontSizeSp = letterSp,
                     modifier = Modifier.weight(1f),
                     onClick = { onKeyTap(ch) }
                 )
@@ -614,6 +820,10 @@ private fun QwertyKeysDeck(
 
             SpecialIconKey(
                 theme = theme,
+                keyShape = keyShape,
+                keyAlpha = keyAlpha,
+                accentColor = accentColor,
+                heightDp = keyH,
                 modifier = Modifier.weight(1.4f),
                 testTag = "key_backspace",
                 onClick = onBackspaceTap
@@ -621,7 +831,7 @@ private fun QwertyKeysDeck(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Backspace,
                     contentDescription = "Backspace",
-                    tint = theme.keyText,
+                    tint = keyTextColor,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -635,13 +845,22 @@ private fun QwertyKeysDeck(
             KeyCapButton(
                 label = "?123",
                 theme = theme,
+                keyShape = keyShape,
+                keyAlpha = keyAlpha,
+                keyTextColor = keyTextColor,
+                accentColor = accentColor,
+                heightDp = keyH,
                 isSpecial = true,
-                fontSizeSp = 13,
+                fontSizeSp = smallSp,
                 modifier = Modifier.weight(1.45f),
                 onClick = onSymbolsTap
             )
             SpecialIconKey(
                 theme = theme,
+                keyShape = keyShape,
+                keyAlpha = keyAlpha,
+                accentColor = accentColor,
+                heightDp = keyH,
                 modifier = Modifier.weight(1.1f),
                 testTag = "key_emoji",
                 onClick = onEmojiTap
@@ -649,13 +868,19 @@ private fun QwertyKeysDeck(
                 Icon(
                     imageVector = Icons.Default.EmojiEmotions,
                     contentDescription = "Emoji",
-                    tint = theme.keyText.copy(alpha = 0.85f),
+                    tint = keyTextColor.copy(alpha = 0.85f),
                     modifier = Modifier.size(19.dp)
                 )
             }
             KeyCapButton(
                 label = ",",
                 theme = theme,
+                keyShape = keyShape,
+                keyAlpha = keyAlpha,
+                keyTextColor = keyTextColor,
+                accentColor = accentColor,
+                heightDp = keyH,
+                fontSizeSp = letterSp,
                 isSpecial = true,
                 modifier = Modifier.weight(0.9f),
                 onClick = { onKeyTap(",") }
@@ -663,7 +888,12 @@ private fun QwertyKeysDeck(
             KeyCapButton(
                 label = "KeyCraft AI",
                 theme = theme,
-                fontSizeSp = 12,
+                keyShape = keyShape,
+                keyAlpha = keyAlpha,
+                keyTextColor = keyTextColor,
+                accentColor = accentColor,
+                heightDp = keyH,
+                fontSizeSp = (12f * fontScale).roundToInt().coerceIn(10, 16),
                 mutedLabel = true,
                 modifier = Modifier
                     .weight(3.8f)
@@ -673,17 +903,23 @@ private fun QwertyKeysDeck(
             KeyCapButton(
                 label = ".",
                 theme = theme,
+                keyShape = keyShape,
+                keyAlpha = keyAlpha,
+                keyTextColor = keyTextColor,
+                accentColor = accentColor,
+                heightDp = keyH,
+                fontSizeSp = letterSp,
                 isSpecial = true,
                 modifier = Modifier.weight(0.9f),
                 onClick = { onKeyTap(".") }
             )
             Surface(
                 onClick = onEnterTap,
-                shape = RoundedCornerShape(9.dp),
-                color = theme.aiAccentStart,
+                shape = RoundedCornerShape(keyShape.cornerRadiusDp.dp),
+                color = accentColor,
                 modifier = Modifier
                     .weight(1.55f)
-                    .height(44.dp)
+                    .height(keyH.dp)
                     .testTag("key_enter")
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -702,12 +938,22 @@ private fun QwertyKeysDeck(
 @Composable
 private fun SymbolsKeysDeck(
     theme: KeyboardThemePreset,
+    heightScale: Float,
+    fontScale: Float,
+    keyShape: KeyShapeStyle,
+    keyAlpha: Float,
+    keyTextColor: Color,
+    accentColor: Color,
     onKeyTap: (String) -> Unit,
     onBackspaceTap: () -> Unit,
     onAlphaTap: () -> Unit,
     onSpaceTap: () -> Unit,
     onEnterTap: () -> Unit
 ) {
+    val keyH = (44f * heightScale).roundToInt().coerceIn(34, 62)
+    val symSp = (17f * fontScale).roundToInt().coerceIn(13, 24)
+    val smallSp = (13f * fontScale).roundToInt().coerceIn(10, 18)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -716,12 +962,12 @@ private fun SymbolsKeysDeck(
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             NUMBER_ROW.forEach { d ->
-                KeyCapButton(d, theme, Modifier.weight(1f)) { onKeyTap(d) }
+                KeyCapButton(d, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(d) }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SYMBOLS_ROW_1.forEach { s ->
-                KeyCapButton(s, theme, Modifier.weight(1f)) { onKeyTap(s) }
+                KeyCapButton(s, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(s) }
             }
         }
         Row(
@@ -731,28 +977,28 @@ private fun SymbolsKeysDeck(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             SYMBOLS_ROW_2.forEach { s ->
-                KeyCapButton(s, theme, Modifier.weight(1f)) { onKeyTap(s) }
+                KeyCapButton(s, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(s) }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            KeyCapButton("ABC", theme, Modifier.weight(1.5f), isSpecial = true, fontSizeSp = 13, onClick = onAlphaTap)
+            KeyCapButton("ABC", theme, keyShape, Modifier.weight(1.5f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, isSpecial = true, fontSizeSp = smallSp, onClick = onAlphaTap)
             SYMBOLS_ROW_3.forEach { s ->
-                KeyCapButton(s, theme, Modifier.weight(1f)) { onKeyTap(s) }
+                KeyCapButton(s, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(s) }
             }
-            SpecialIconKey(theme = theme, modifier = Modifier.weight(1.5f), testTag = "sym_backspace", onClick = onBackspaceTap) {
-                Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", tint = theme.keyText, modifier = Modifier.size(19.dp))
+            SpecialIconKey(theme = theme, keyShape = keyShape, keyAlpha = keyAlpha, accentColor = accentColor, heightDp = keyH, modifier = Modifier.weight(1.5f), testTag = "sym_backspace", onClick = onBackspaceTap) {
+                Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", tint = keyTextColor, modifier = Modifier.size(19.dp))
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            KeyCapButton("ABC", theme, Modifier.weight(1.6f), isSpecial = true, fontSizeSp = 13, onClick = onAlphaTap)
-            KeyCapButton("Space", theme, Modifier.weight(4.5f), fontSizeSp = 13, mutedLabel = true, onClick = onSpaceTap)
+            KeyCapButton("ABC", theme, keyShape, Modifier.weight(1.6f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, isSpecial = true, fontSizeSp = smallSp, onClick = onAlphaTap)
+            KeyCapButton("Space", theme, keyShape, Modifier.weight(4.5f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = smallSp, mutedLabel = true, onClick = onSpaceTap)
             Surface(
                 onClick = onEnterTap,
-                shape = RoundedCornerShape(9.dp),
-                color = theme.aiAccentStart,
+                shape = RoundedCornerShape(keyShape.cornerRadiusDp.dp),
+                color = accentColor,
                 modifier = Modifier
                     .weight(1.6f)
-                    .height(44.dp)
+                    .height(keyH.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardReturn, contentDescription = "Enter", tint = Color.White, modifier = Modifier.size(20.dp))
@@ -765,54 +1011,110 @@ private fun SymbolsKeysDeck(
 @Composable
 private fun EmojiDeck(
     theme: KeyboardThemePreset,
+    heightScale: Float,
     onEmojiTap: (String) -> Unit,
+    onBackspaceTap: () -> Unit,
     onBackToKeys: () -> Unit
 ) {
+    var selectedCategoryIdx by remember { mutableIntStateOf(0) }
+    val activeCategory = EmojiCatalog.categories[selectedCategoryIdx]
+    val deckHeight = (248f * heightScale).roundToInt().coerceIn(210, 320)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(228.dp)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .height(deckHeight.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
+        // Gboard-style Category Tab Strip (Emotions, People, Nature, Food, Travel, Things, Symbols, Flags)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EmojiCatalog.categories.forEachIndexed { idx, cat ->
+                val selected = idx == selectedCategoryIdx
+                Surface(
+                    onClick = { selectedCategoryIdx = idx },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) theme.aiAccentStart.copy(alpha = 0.22f) else theme.keySpecialBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) theme.aiAccentStart else Color.Transparent
+                    ),
+                    modifier = Modifier.testTag("emoji_cat_${cat.id}")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = cat.icon, fontSize = 17.sp)
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "${activeCategory.title} (${activeCategory.emojis.size})",
+            style = MaterialTheme.typography.labelSmall,
+            color = theme.keyText.copy(alpha = 0.7f),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+        )
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(8),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            items(activeCategory.emojis) { emoji ->
+                Box(
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(theme.keyBg.copy(alpha = 0.5f))
+                        .clickable { onEmojiTap(emoji) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = emoji, fontSize = 22.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Quick Emojis",
-                style = MaterialTheme.typography.labelLarge,
-                color = theme.keyText
-            )
             Surface(
                 onClick = onBackToKeys,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(9.dp),
                 color = theme.keySpecialBg
             ) {
                 Text(
                     text = "ABC",
                     style = MaterialTheme.typography.labelMedium,
                     color = theme.aiAccentStart,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                 )
             }
-        }
-        Spacer(Modifier.height(6.dp))
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(8),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            items(QUICK_EMOJIS) { emoji ->
-                Box(
-                    modifier = Modifier
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(theme.keyBg.copy(alpha = 0.65f))
-                        .clickable { onEmojiTap(emoji) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(text = emoji, fontSize = 21.sp)
+            Surface(
+                onClick = onBackspaceTap,
+                shape = RoundedCornerShape(9.dp),
+                color = theme.keySpecialBg
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Backspace,
+                        contentDescription = "Delete emoji",
+                        tint = theme.keyText,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -915,18 +1217,35 @@ private fun SnippetsDeck(
 private fun KeyCapButton(
     label: String,
     theme: KeyboardThemePreset,
+    keyShape: KeyShapeStyle,
     modifier: Modifier = Modifier,
+    keyAlpha: Float = 1f,
+    keyTextColor: Color = theme.keyText,
+    accentColor: Color = theme.aiAccentStart,
     heightDp: Int = 44,
     isSpecial: Boolean = false,
     fontSizeSp: Int = 18,
     mutedLabel: Boolean = false,
     onClick: () -> Unit
 ) {
+    val bgColor = when {
+        keyShape.isBorderless -> Color.Transparent
+        keyShape.isOutlineOnly -> Color.Transparent
+        isSpecial -> theme.keySpecialBg.copy(alpha = keyAlpha)
+        else -> theme.keyBg.copy(alpha = keyAlpha)
+    }
+    val borderStroke = when {
+        keyShape.isBorderless -> null
+        keyShape.isOutlineOnly -> BorderStroke(1.2.dp, accentColor.copy(alpha = 0.7f))
+        keyAlpha < 0.25f -> BorderStroke(0.6.dp, keyTextColor.copy(alpha = 0.25f))
+        else -> BorderStroke(0.8.dp, theme.keyBorder.copy(alpha = 0.65f * keyAlpha.coerceAtLeast(0.4f)))
+    }
+
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(9.dp),
-        color = if (isSpecial) theme.keySpecialBg else theme.keyBg,
-        border = BorderStroke(0.8.dp, theme.keyBorder.copy(alpha = 0.65f)),
+        shape = RoundedCornerShape(keyShape.cornerRadiusDp.dp),
+        color = bgColor,
+        border = borderStroke,
         modifier = modifier.height(heightDp.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -935,7 +1254,7 @@ private fun KeyCapButton(
                 fontFamily = if (mutedLabel) null else JetBrainsMonoFontFamily,
                 fontSize = fontSizeSp.sp,
                 fontWeight = if (isSpecial || mutedLabel) FontWeight.Medium else FontWeight.Normal,
-                color = if (mutedLabel) theme.keyText.copy(alpha = 0.58f) else theme.keyText,
+                color = if (mutedLabel) keyTextColor.copy(alpha = 0.68f) else keyTextColor,
                 maxLines = 1
             )
         }
@@ -945,22 +1264,36 @@ private fun KeyCapButton(
 @Composable
 private fun SpecialIconKey(
     theme: KeyboardThemePreset,
+    keyShape: KeyShapeStyle,
+    keyAlpha: Float = 1f,
+    accentColor: Color = theme.aiAccentStart,
+    heightDp: Int = 44,
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     testTag: String,
     onClick: () -> Unit,
     icon: @Composable () -> Unit
 ) {
+    val bgColor = when {
+        highlighted -> accentColor.copy(alpha = 0.26f)
+        keyShape.isBorderless -> Color.Transparent
+        keyShape.isOutlineOnly -> Color.Transparent
+        else -> theme.keySpecialBg.copy(alpha = keyAlpha)
+    }
+    val borderStroke = when {
+        highlighted -> BorderStroke(1.dp, accentColor.copy(alpha = 0.8f))
+        keyShape.isBorderless -> null
+        keyShape.isOutlineOnly -> BorderStroke(1.2.dp, accentColor.copy(alpha = 0.7f))
+        else -> BorderStroke(0.8.dp, theme.keyBorder.copy(alpha = 0.65f * keyAlpha.coerceAtLeast(0.4f)))
+    }
+
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(9.dp),
-        color = if (highlighted) theme.aiAccentStart.copy(alpha = 0.2f) else theme.keySpecialBg,
-        border = BorderStroke(
-            0.8.dp,
-            if (highlighted) theme.aiAccentStart.copy(alpha = 0.7f) else theme.keyBorder.copy(alpha = 0.65f)
-        ),
+        shape = RoundedCornerShape(keyShape.cornerRadiusDp.dp),
+        color = bgColor,
+        border = borderStroke,
         modifier = modifier
-            .height(44.dp)
+            .height(heightDp.dp)
             .testTag(testTag)
     ) {
         Box(contentAlignment = Alignment.Center) {

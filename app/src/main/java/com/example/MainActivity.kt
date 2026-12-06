@@ -92,6 +92,21 @@ class MainActivity : ComponentActivity() {
             val accountViewModel: ServerAccountViewModel = viewModel()
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
             val authState by accountViewModel.authState.collectAsStateWithLifecycle()
+            val plansState by accountViewModel.plansState.collectAsStateWithLifecycle()
+
+            val themeEditor = plansState.overview?.themeEditor ?: authState.currentUser?.themeEditor
+            val currentPlan = plansState.overview?.currentPlan
+            val hasPhotoThemeAccess = themeEditor?.canUse == true ||
+                themeEditor?.unlocked == true ||
+                themeEditor?.viaPlan == true ||
+                themeEditor?.inTrial == true ||
+                (currentPlan != null && !currentPlan.isFree && currentPlan.status.equals("active", ignoreCase = true))
+
+            LaunchedEffect(hasPhotoThemeAccess, authState.isAuthenticated) {
+                if (authState.isAuthenticated) {
+                    viewModel.setThemeEditorUnlockedCache(hasPhotoThemeAccess)
+                }
+            }
 
             LaunchedEffect(Unit) {
                 viewModel.aiUsageEvents.collect {
@@ -316,7 +331,8 @@ private fun DestinationContent(
 
         AppDestination.ACCOUNT -> SettingsAndSetupScreen(
             viewModel = viewModel,
-            accountViewModel = accountViewModel
+            accountViewModel = accountViewModel,
+            onOpenPlans = { onNavigate(AppDestination.PLANS) }
         )
     }
 }

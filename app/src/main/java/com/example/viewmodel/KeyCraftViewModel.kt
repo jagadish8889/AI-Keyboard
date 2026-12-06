@@ -1,10 +1,12 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.KeyCraftContainer
+import com.example.ui.theme.KeyboardPhotoStorage
 import com.example.data.local.AiHistoryEntity
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ChatThreadEntity
@@ -89,6 +91,7 @@ data class ChatUiState(
     val isStreaming: Boolean = false,
     val streamingText: String = "",
     val errorMessage: String? = null,
+    val lastFailedPrompt: String? = null,
     val showThreadDrawer: Boolean = false
 )
 
@@ -152,6 +155,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
 
     private var activeKeyboardAiJob: Job? = null
     private var activeChatJob: Job? = null
+    private var lastSpaceTapMs: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -227,13 +231,29 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun typeSpace() {
+        val now = System.currentTimeMillis()
+        val isDoubleSpace = preferences.value.doubleSpacePeriod && (now - lastSpaceTapMs) in 1L..450L
+        lastSpaceTapMs = if (isDoubleSpace) 0L else now
+
         _keyboardState.update { state ->
-            val shouldCap = preferences.value.autoCapitalize &&
-                (state.draftText.endsWith(".") || state.draftText.endsWith("!") || state.draftText.endsWith("?"))
-            state.copy(
-                draftText = state.draftText + " ",
-                isShifted = if (state.isCapsLock) true else shouldCap
-            )
+            val currentText = state.draftText
+            if (isDoubleSpace && currentText.length >= 2 &&
+                currentText.endsWith(" ") &&
+                currentText[currentText.length - 2].isLetterOrDigit()
+            ) {
+                val updated = currentText.dropLast(1) + ". "
+                state.copy(
+                    draftText = updated,
+                    isShifted = if (state.isCapsLock) true else preferences.value.autoCapitalize
+                )
+            } else {
+                val shouldCap = preferences.value.autoCapitalize &&
+                    (currentText.endsWith(".") || currentText.endsWith("!") || currentText.endsWith("?"))
+                state.copy(
+                    draftText = currentText + " ",
+                    isShifted = if (state.isCapsLock) true else shouldCap
+                )
+            }
         }
     }
 
@@ -692,12 +712,88 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setHapticFeedback(enabled) }
     }
 
+    fun setVibrationIntensity(intensity: Float) {
+        viewModelScope.launch { prefsRepo.setVibrationIntensity(intensity) }
+    }
+
+    fun setSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSoundEnabled(enabled) }
+    }
+
+    fun setSoundVolume(volume: Float) {
+        viewModelScope.launch { prefsRepo.setSoundVolume(volume) }
+    }
+
+    fun setKeyboardHeightScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setKeyboardHeightScale(scale) }
+    }
+
+    fun setKeyFontScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setKeyFontScale(scale) }
+    }
+
+    fun setKeyShapeStyle(styleId: String) {
+        viewModelScope.launch { prefsRepo.setKeyShapeStyle(styleId) }
+    }
+
     fun setShowNumberRow(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setShowNumberRow(enabled) }
     }
 
     fun setAutoCapitalize(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAutoCapitalize(enabled) }
+    }
+
+    fun setDoubleSpacePeriod(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setDoubleSpacePeriod(enabled) }
+    }
+
+    fun setOneHandedMode(mode: String) {
+        viewModelScope.launch { prefsRepo.setOneHandedMode(mode) }
+    }
+
+    fun setSpacebarCursorSwipe(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSpacebarCursorSwipe(enabled) }
+    }
+
+    fun setLongPressSymbols(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setLongPressSymbols(enabled) }
+    }
+
+    fun applyPickedPhotoTheme(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = KeyboardPhotoStorage.savePickedPhoto(getApplication(), uri)
+            if (!savedPath.isNullOrBlank()) {
+                prefsRepo.setPhotoBackground(savedPath)
+            }
+        }
+    }
+
+    fun clearPhotoBackground() {
+        viewModelScope.launch {
+            KeyboardPhotoStorage.deletePhoto(getApplication())
+            prefsRepo.setPhotoBackground("")
+        }
+    }
+
+    fun setPhotoBackgroundDim(dim: Float) {
+        viewModelScope.launch { prefsRepo.setPhotoBackgroundDim(dim) }
+    }
+
+    fun setKeyOpacity(opacity: Float) {
+        viewModelScope.launch { prefsRepo.setKeyOpacity(opacity) }
+    }
+
+    fun setCustomKeyTextColorHex(argbHex: Long) {
+        viewModelScope.launch { prefsRepo.setCustomKeyTextColorHex(argbHex) }
+    }
+
+    fun setCustomAccentColorHex(argbHex: Long) {
+        viewModelScope.launch { prefsRepo.setCustomAccentColorHex(argbHex) }
+    }
+
+    fun setThemeEditorUnlockedCache(unlocked: Boolean) {
+        viewModelScope.launch { prefsRepo.setThemeEditorUnlockedCache(unlocked) }
     }
 
     fun setCustomBackendBaseUrl(url: String) {
@@ -777,7 +873,12 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun sendChatMessage(overridePrompt: String? = null, actionTag: String = "") {
+    fun retryLastChatMessage() {
+        val failed = _chatState.value.lastFailedPrompt ?: return
+        sendChatMessage(overridePrompt = failed, isRetry = true)
+    }
+
+    fun sendChatMessage(overridePrompt: String? = null, actionTag: String = "", isRetry: Boolean = false) {
         val raw = (overridePrompt ?: _chatState.value.inputText).trim()
         if (raw.isEmpty() || _chatState.value.isStreaming) return
 
@@ -787,7 +888,8 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
                 inputText = if (overridePrompt == null) "" else it.inputText,
                 isStreaming = true,
                 streamingText = "",
-                errorMessage = null
+                errorMessage = null,
+                lastFailedPrompt = null
             )
         }
 
@@ -803,12 +905,14 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
                 val existingHistory = repository.getMessagesOnce(threadId)
                     .map { it.isUser to it.content }
 
-                repository.addChatMessage(
-                    threadId = threadId,
-                    isUser = true,
-                    content = raw,
-                    actionTag = resolvedTag
-                )
+                if (!isRetry) {
+                    repository.addChatMessage(
+                        threadId = threadId,
+                        isUser = true,
+                        content = raw,
+                        actionTag = resolvedTag
+                    )
+                }
 
                 val serverAssistant = _chatState.value.activeServerAssistant
                 val reply = if (serverAssistant != null) {
@@ -837,7 +941,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
                 _aiUsageEvents.tryEmit(Unit)
 
                 _chatState.update {
-                    it.copy(isStreaming = false, streamingText = "", errorMessage = null)
+                    it.copy(isStreaming = false, streamingText = "", errorMessage = null, lastFailedPrompt = null)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI chat timed out", e)
@@ -845,7 +949,8 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         isStreaming = false,
                         streamingText = "",
-                        errorMessage = "Response timed out. Please try sending again."
+                        errorMessage = "Response timed out. Please tap Retry.",
+                        lastFailedPrompt = raw
                     )
                 }
             } catch (e: CancellationException) {
@@ -856,7 +961,8 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         isStreaming = false,
                         streamingText = "",
-                        errorMessage = e.localizedMessage ?: "AI chat failed. Please try again."
+                        errorMessage = e.localizedMessage ?: "AI chat failed. Please tap Retry.",
+                        lastFailedPrompt = raw
                     )
                 }
             }

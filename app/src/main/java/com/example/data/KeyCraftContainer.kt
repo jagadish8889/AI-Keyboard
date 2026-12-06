@@ -13,6 +13,7 @@ import com.example.data.model.BuiltInTones
 import com.example.data.model.ChatPersona
 import com.example.data.model.ToneOption
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 class KeyCraftRepository(
@@ -65,6 +66,8 @@ class KeyCraftRepository(
         }
         return BuiltInTones.all + custom
     }
+
+    suspend fun getAllSnippetsOnce(): List<SavedSnippetEntity> = savedSnippets.first()
 
     suspend fun addCustomTone(
         name: String,
