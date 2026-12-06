@@ -1,0 +1,6 @@
+{
+  "name": "KeyCraft AI",
+  "description": "Smart AI keyboard and writing studio with grammar correction, 13+ tone presets and custom tones, multi-language country translation, AI writing tools, and AI chat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
