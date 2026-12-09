@@ -63,17 +63,10 @@ data class DemoSentMessage(
 
 data class KeyboardUiState(
     val composerMode: ComposerMode = ComposerMode.CHAT_REPLY,
-    val incomingMessage: String = ComposerMode.CHAT_REPLY.sampleIncomingMessage,
-    val draftText: String = ComposerMode.CHAT_REPLY.sampleDraft,
+    val incomingMessage: String = "",
+    val draftText: String = "",
     val undoStack: List<String> = emptyList(),
-    val demoMessages: List<DemoSentMessage> = listOf(
-        DemoSentMessage(
-            id = 1L,
-            text = ComposerMode.CHAT_REPLY.sampleIncomingMessage,
-            isOutgoing = false,
-            badge = "Alex"
-        )
-    ),
+    val demoMessages: List<DemoSentMessage> = emptyList(),
     val deckMode: KeyboardDeckMode = KeyboardDeckMode.QWERTY,
     val isShifted: Boolean = false,
     val isCapsLock: Boolean = false,
@@ -177,22 +170,11 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
         _keyboardState.update { state ->
             state.copy(
                 composerMode = mode,
-                incomingMessage = mode.sampleIncomingMessage,
-                draftText = mode.sampleDraft,
+                incomingMessage = "",
+                draftText = "",
                 undoStack = emptyList(),
                 aiResult = KeyboardAiResult.Idle,
-                demoMessages = if (mode == ComposerMode.CHAT_REPLY) {
-                    listOf(
-                        DemoSentMessage(
-                            id = 1L,
-                            text = mode.sampleIncomingMessage,
-                            isOutgoing = false,
-                            badge = "Alex"
-                        )
-                    )
-                } else {
-                    emptyList()
-                }
+                demoMessages = emptyList()
             )
         }
     }
@@ -874,6 +856,25 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun deleteAllChatThreads() {
+        activeChatJob?.cancel()
+        viewModelScope.launch {
+            val allThreads = chatThreads.value
+            allThreads.forEach { thread ->
+                repository.deleteChatThread(thread.id)
+            }
+            _selectedThreadId.value = null
+            _chatState.update {
+                it.copy(
+                    activeThreadId = null,
+                    isStreaming = false,
+                    streamingText = "",
+                    errorMessage = null
+                )
+            }
+        }
+    }
+
     fun retryLastChatMessage() {
         val failed = _chatState.value.lastFailedPrompt ?: return
         sendChatMessage(overridePrompt = failed, isRetry = true)
@@ -945,7 +946,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
                     it.copy(isStreaming = false, streamingText = "", errorMessage = null, lastFailedPrompt = null)
                 }
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "AI chat timed out", e)
+                Log.w(TAG, "AI chat timed out: ${e.message}")
                 _chatState.update {
                     it.copy(
                         isStreaming = false,
@@ -957,7 +958,7 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "AI chat failed", e)
+                Log.w(TAG, "AI chat failed: ${e.localizedMessage}")
                 _chatState.update {
                     it.copy(
                         isStreaming = false,
@@ -968,6 +969,10 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+    }
+
+    fun clearChatError() {
+        _chatState.update { it.copy(errorMessage = null) }
     }
 
     fun sendChatReplyToComposer(text: String) {
@@ -987,15 +992,15 @@ class KeyCraftViewModel(application: Application) : AndroidViewModel(application
     private fun expandSlashCommand(raw: String, fallbackTag: String): Pair<String, String> {
         return when {
             raw.startsWith("/email ", ignoreCase = true) ->
-                "Email" to "Draft a polished, complete email with Subject line based on: ${raw.removePrefix("/email ").trim()}"
+                "Email" to "Write a short human-typed email (Subject + body): ${raw.removePrefix("/email ").trim()}"
             raw.startsWith("/grammar ", ignoreCase = true) ->
-                "Grammar" to "Fix grammar, spelling, and flow cleanly, and briefly list key fixes: ${raw.removePrefix("/grammar ").trim()}"
+                "Grammar" to "Fix grammar like a real human typing (text only): ${raw.removePrefix("/grammar ").trim()}"
             raw.startsWith("/translate ", ignoreCase = true) ->
-                "Translate" to "Translate accurately and provide natural phrasing: ${raw.removePrefix("/translate ").trim()}"
+                "Translate" to "Translate naturally like a human typing (translation only): ${raw.removePrefix("/translate ").trim()}"
             raw.startsWith("/summarize ", ignoreCase = true) ->
-                "Summarize" to "Summarize concisely with clear bullet points: ${raw.removePrefix("/summarize ").trim()}"
+                "Summarize" to "Summarize briefly like a human typing: ${raw.removePrefix("/summarize ").trim()}"
             raw.startsWith("/reply ", ignoreCase = true) ->
-                "Reply" to "Give me 3 ready-to-send reply options (Warm, Professional, Witty) for: ${raw.removePrefix("/reply ").trim()}"
+                "Reply" to "Write one natural human-typed reply to: ${raw.removePrefix("/reply ").trim()}"
             else -> fallbackTag to raw
         }
     }

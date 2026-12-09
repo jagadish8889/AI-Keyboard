@@ -210,10 +210,7 @@ fun PhotoThemeStudioCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
-                        onClick = {
-                            onUnlockThemeEditor()
-                            onOpenPlans()
-                        },
+                        onClick = { onUnlockThemeEditor() },
                         enabled = !isUnlocking,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -563,7 +560,7 @@ fun KeyboardCustomizationCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Applies live to both the in-app keyboard & Android system IME",
+                        text = "Applies live to your Vooj keyBoard system keyboard",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

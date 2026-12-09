@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
@@ -26,19 +28,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoCameraBack
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,9 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,14 +67,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
+import com.example.data.model.KeyShapeStyle
+import com.example.ui.theme.AmberSpark
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.KeyboardThemePreset
 import com.example.ui.theme.LuminousIndigo
 import com.example.ui.theme.MintSignal
 import com.example.viewmodel.KeyCraftViewModel
 import com.example.viewmodel.ServerAccountViewModel
+import kotlin.math.roundToInt
+
+private enum class AccountSubPage {
+    MAIN,
+    PHOTO_STUDIO,
+    SIZE_SHAPE_FEEDBACK
+}
 
 @Composable
 fun SettingsAndSetupScreen(
@@ -89,8 +96,6 @@ fun SettingsAndSetupScreen(
     val authState by accountViewModel.authState.collectAsStateWithLifecycle()
     val plansState by accountViewModel.plansState.collectAsStateWithLifecycle()
     val notificationsFeed by accountViewModel.notifications.collectAsStateWithLifecycle()
-    val apiKeys by accountViewModel.apiKeys.collectAsStateWithLifecycle()
-    val createdApiKey by accountViewModel.createdApiKey.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     val themeEditorStatus = plansState.overview?.themeEditor ?: authState.currentUser?.themeEditor
@@ -102,10 +107,9 @@ fun SettingsAndSetupScreen(
         (currentPlan != null && !currentPlan.isFree && currentPlan.status.equals("active", ignoreCase = true)) ||
         prefs.themeEditorUnlockedCache
 
-    var backendUrlInput by remember(prefs.customBackendBaseUrl) { mutableStateOf(prefs.customBackendBaseUrl) }
+    var activeSubPage by rememberSaveable { mutableStateOf(AccountSubPage.MAIN) }
     var isImeEnabled by remember { mutableStateOf(false) }
-    var showCreateKeyDialog by remember { mutableStateOf(false) }
-    var newKeyName by remember { mutableStateOf("") }
+    var showSupportEmailDialog by remember { mutableStateOf(false) }
 
     fun checkImeStatus(): Boolean {
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -116,10 +120,33 @@ fun SettingsAndSetupScreen(
         isImeEnabled = checkImeStatus()
     }
 
-    fun copyText(label: String, text: String) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+    when (activeSubPage) {
+        AccountSubPage.PHOTO_STUDIO -> {
+            PhotoStudioPage(
+                prefs = prefs,
+                themeEditorStatus = themeEditorStatus,
+                isSubscriptionUnlocked = hasPhotoThemeSubscription,
+                isUnlocking = plansState.actionInProgress,
+                viewModel = viewModel,
+                onUnlockThemeEditor = { accountViewModel.unlockThemeEditor() },
+                onOpenPlans = onOpenPlans,
+                onBack = { activeSubPage = AccountSubPage.MAIN },
+                modifier = modifier
+            )
+            return
+        }
+
+        AccountSubPage.SIZE_SHAPE_FEEDBACK -> {
+            KeyboardSizeShapeFeedbackPage(
+                prefs = prefs,
+                viewModel = viewModel,
+                onBack = { activeSubPage = AccountSubPage.MAIN },
+                modifier = modifier
+            )
+            return
+        }
+
+        AccountSubPage.MAIN -> Unit
     }
 
     LazyColumn(
@@ -136,7 +163,7 @@ fun SettingsAndSetupScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Profile, notifications, system keyboard IME, themes & server API keys",
+                text = "Profile, notifications, system keyboard & customization",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -406,7 +433,7 @@ fun SettingsAndSetupScreen(
                     }
 
                     Text(
-                        text = "Use KeyCraft AI directly inside WhatsApp, Gmail, Messages, and any app using your logged-in server account.",
+                        text = "Use Vooj keyBoard directly inside WhatsApp, Gmail, Messages, and any app using your logged-in server account.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -448,274 +475,209 @@ fun SettingsAndSetupScreen(
             }
         }
 
-        // 4. KEYBOARD THEME STUDIO
+        // 4. KEYBOARD CUSTOMIZATION PAGES (Photo Studio & Size, Shape & Feedback)
         item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Keyboard Theme Studio", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Keyboard Customization",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
 
-                    KeyboardThemePreset.entries.forEach { preset ->
-                        val selected = prefs.themeId == preset.id
-                        Surface(
-                            onClick = { viewModel.setKeyboardTheme(preset.id) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                1.5.dp,
-                                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
-                            ),
-                            modifier = Modifier.testTag("theme_preset_${preset.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(11.dp))
-                                        .background(preset.boardBg)
-                                        .padding(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .align(Alignment.TopEnd)
-                                            .clip(CircleShape)
-                                            .background(Brush.linearGradient(listOf(preset.aiAccentStart, preset.aiAccentEnd)))
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(14.dp)
-                                            .align(Alignment.BottomCenter)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(preset.keyBg)
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(preset.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(preset.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                if (selected) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = "Active theme", tint = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+                val activeThemePreset = remember(prefs.themeId) { KeyboardThemePreset.fromId(prefs.themeId) }
+                val activeShape = remember(prefs.keyShapeStyle) { KeyShapeStyle.fromId(prefs.keyShapeStyle) }
 
-        // 4B. SUBSCRIPTION-GATED PHOTO & CUSTOM THEME STUDIO
-        item {
-            PhotoThemeStudioCard(
-                prefs = prefs,
-                themeEditorStatus = themeEditorStatus,
-                isSubscriptionUnlocked = hasPhotoThemeSubscription,
-                isUnlocking = plansState.actionInProgress,
-                viewModel = viewModel,
-                onUnlockThemeEditor = { accountViewModel.unlockThemeEditor() },
-                onOpenPlans = onOpenPlans
-            )
-        }
-
-        // 5. KEYBOARD SIZE, SHAPE, SOUND & VIBRATION INTENSITY
-        item {
-            KeyboardCustomizationCard(
-                prefs = prefs,
-                viewModel = viewModel
-            )
-        }
-
-        // 5B. PRO TYPING CONTROLS (ONE-HANDED, CURSOR SWIPE, DOUBLE-SPACE PERIOD, LONG-PRESS SYMBOLS)
-        item {
-            ProKeyboardFeaturesCard(
-                prefs = prefs,
-                viewModel = viewModel
-            )
-        }
-
-        // 6. USER API KEYS MANAGER (/api/keys.php)
-        item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("Personal API Keys", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-                        Surface(
-                            onClick = { showCreateKeyDialog = true },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.testTag("create_api_key_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
-                                Text("New Key", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
-                    createdApiKey?.let { created ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MintSignal.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, MintSignal.copy(alpha = 0.55f))
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = created.warning.ifBlank { "Copy your new key now — it won't be shown again." },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MintSignal
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = created.apiKey,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(onClick = { copyText("API Key", created.apiKey) }) {
-                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy API key", tint = MintSignal, modifier = Modifier.size(17.dp))
-                                    }
-                                    IconButton(onClick = { accountViewModel.clearCreatedApiKey() }) {
-                                        Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(17.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (apiKeys.isEmpty()) {
-                        Text(
-                            text = "No personal API keys yet. Create one to integrate your account externally.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                AccountNavigationOptionCard(
+                    title = "Photo Studio",
+                    subtitle = if (prefs.hasActivePhotoTheme) {
+                        "Custom photo wallpaper active • ${activeThemePreset.displayName}"
                     } else {
-                        apiKeys.forEach { keyItem ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(keyItem.keyName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            text = keyItem.maskedKey,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(onClick = { accountViewModel.revokeApiKey(keyItem.id) }) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Revoke API key", tint = CoralAlert)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                        "Custom photo wallpaper, ${activeThemePreset.displayName}, key opacity & colors"
+                    },
+                    badgeText = if (hasPhotoThemeSubscription) {
+                        if (prefs.hasActivePhotoTheme) "ACTIVE" else "PRO"
+                    } else {
+                        "LOCKED"
+                    },
+                    badgeColor = if (hasPhotoThemeSubscription) MintSignal else AmberSpark,
+                    icon = Icons.Default.PhotoCameraBack,
+                    iconGradient = listOf(ElectricCyan, LuminousIndigo),
+                    testTag = "account_option_photo_studio",
+                    onClick = { activeSubPage = AccountSubPage.PHOTO_STUDIO }
+                )
+
+                AccountNavigationOptionCard(
+                    title = "Keyboard Size, Shape & Feedback",
+                    subtitle = "Height ${(prefs.keyboardHeightScale * 100f).roundToInt()}% • ${activeShape.label} keys • Sound, vibration & typing controls",
+                    badgeText = activeShape.label.uppercase(),
+                    badgeColor = ElectricCyan,
+                    icon = Icons.Default.Tune,
+                    iconGradient = listOf(LuminousIndigo, MintSignal),
+                    testTag = "account_option_size_shape_feedback",
+                    onClick = { activeSubPage = AccountSubPage.SIZE_SHAPE_FEEDBACK }
+                )
             }
         }
 
-        // 7. BACKEND SERVER ENDPOINT
+        // 5. HELP & SUPPORT
         item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.CloudDone, contentDescription = null, tint = MintSignal)
-                        Text("PHP Backend Server", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedTextField(
-                        value = backendUrlInput,
-                        onValueChange = { backendUrlInput = it },
-                        label = { Text("Server API Base URL") },
-                        placeholder = { Text("https://ai.vjpinfotech.in/api") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("backend_base_url_input")
-                    )
-                    Button(
-                        onClick = {
-                            viewModel.setCustomBackendBaseUrl(backendUrlInput)
-                            accountViewModel.refreshDashboardData()
-                            Toast.makeText(context, "Server URL updated", Toast.LENGTH_SHORT).show()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("save_server_url_button")
-                    ) {
-                        Text("Save Server URL")
-                    }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Help & Support",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+
+                AccountNavigationOptionCard(
+                    title = "Contact Support",
+                    subtitle = "Email support@vjpinfotech.in with your app version, account & device info",
+                    badgeText = "EMAIL",
+                    badgeColor = MintSignal,
+                    icon = Icons.Default.SupportAgent,
+                    iconGradient = listOf(MintSignal, ElectricCyan),
+                    testTag = "account_option_support",
+                    onClick = { showSupportEmailDialog = true }
+                )
+
+                Text(
+                    text = "Vooj keyBoard • Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+                )
             }
         }
     }
 
-    if (showCreateKeyDialog) {
+    if (showSupportEmailDialog) {
+        val user = authState.currentUser
+        val supportEmail = "support@vjpinfotech.in"
+        val subject = "Vooj keyBoard Support Request (v${BuildConfig.VERSION_NAME})"
+        val detailsBody = buildString {
+            appendLine("Please describe your issue or question below:")
+            appendLine()
+            appendLine()
+            appendLine("--- Diagnostic & Account Details ---")
+            appendLine("App: Vooj keyBoard v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
+            appendLine("Package: ${BuildConfig.APPLICATION_ID}")
+            appendLine("User: ${user?.displayName?.ifBlank { user.username } ?: "Guest"}")
+            appendLine("Username: ${user?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "N/A"}")
+            appendLine("Email: ${user?.email?.ifBlank { "N/A" } ?: "N/A"}")
+            appendLine("Plan: ${user?.planName?.ifBlank { "Free" } ?: "Free"}")
+            appendLine("Usage Today: ${user?.requestsToday ?: 0}/${user?.dailyLimit ?: 0} (Bonus: ${user?.bonusRequestsRemaining ?: 0})")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+        }
+
         AlertDialog(
-            onDismissRequest = { showCreateKeyDialog = false },
-            title = { Text("Create Personal API Key", fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(
-                    value = newKeyName,
-                    onValueChange = { newKeyName = it },
-                    label = { Text("Key Name (e.g. Android Keyboard)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+            onDismissRequest = { showSupportEmailDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(22.dp),
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(MintSignal.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Email,
+                        contentDescription = "Email support",
+                        tint = MintSignal,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = "Open Email for Support?",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
                 )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "You will be redirected to your email app to message $supportEmail with your app version, account details, and device info pre-filled.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "App: Vooj keyBoard v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Account: ${user?.username?.let { "@$it" } ?: "N/A"} • ${user?.email ?: "N/A"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Plan: ${user?.planName ?: "Free"} • Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        accountViewModel.createApiKey(newKeyName.trim().ifBlank { "My App Key" })
-                        newKeyName = ""
-                        showCreateKeyDialog = false
-                    }
+                        showSupportEmailDialog = false
+                        val mailUri = Uri.parse(
+                            "mailto:$supportEmail" +
+                                "?subject=${Uri.encode(subject)}" +
+                                "&body=${Uri.encode(detailsBody)}"
+                        )
+                        val emailIntent = Intent(Intent.ACTION_SENDTO, mailUri).apply {
+                            putExtra(Intent.EXTRA_EMAIL, arrayOf(supportEmail))
+                            putExtra(Intent.EXTRA_SUBJECT, subject)
+                            putExtra(Intent.EXTRA_TEXT, detailsBody)
+                        }
+                        try {
+                            context.startActivity(Intent.createChooser(emailIntent, "Send Support Email"))
+                        } catch (_: Exception) {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(
+                                ClipData.newPlainText("Vooj keyBoard Support Details", "To: $supportEmail\n\n$detailsBody")
+                            )
+                            Toast.makeText(
+                                context,
+                                "No email app found. Support email & details copied to clipboard.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("support_confirm_email_button")
                 ) {
-                    Text("Generate")
+                    Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open Email", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateKeyDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showSupportEmailDialog = false },
+                    modifier = Modifier.testTag("support_cancel_email_button")
+                ) {
+                    Text("Cancel")
+                }
             }
         )
     }

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">KeyCraft AI</string>
-    <string name="ime_service_name">KeyCraft AI Keyboard</string>
-    <string name="ime_subtype_en_us">English (US) - KeyCraft AI</string>
+    <string name="app_name">Vooj keyBoard</string>
+    <string name="ime_service_name">Vooj keyBoard</string>
+    <string name="ime_subtype_en_us">English (US) - Vooj keyBoard</string>
 </resources>

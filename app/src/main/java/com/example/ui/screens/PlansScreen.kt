@@ -1,9 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +24,6 @@ import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WorkspacePremium
@@ -40,34 +35,26 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AddonPack
-import com.example.data.model.PurchaseInitResult
 import com.example.data.model.SubscriptionPlan
 import com.example.ui.theme.AmberSpark
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LuminousIndigo
 import com.example.ui.theme.MintSignal
 import com.example.viewmodel.ServerAccountViewModel
@@ -81,7 +68,6 @@ fun PlansScreen(
 ) {
     val authState by accountViewModel.authState.collectAsStateWithLifecycle()
     val plansState by accountViewModel.plansState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
 
     LaunchedEffect(Unit) {
         if (plansState.catalog == null && !plansState.isLoading) {
@@ -93,12 +79,6 @@ fun PlansScreen(
     val currency = plansState.catalog?.currencySymbol
         ?: plansState.overview?.currencySymbol
         ?: "₹"
-
-    fun copyValue(label: String, text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
-    }
 
     LazyColumn(
         modifier = modifier
@@ -139,43 +119,6 @@ fun PlansScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                }
-            }
-        }
-
-        // Status / Error Banner
-        plansState.statusMessage?.let { msg ->
-            item {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MintSignal.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, MintSignal.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MintSignal,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-        }
-
-        plansState.errorMessage?.let { err ->
-            item {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = CoralAlert.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, CoralAlert.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CoralAlert,
-                        modifier = Modifier.padding(12.dp)
-                    )
                 }
             }
         }
@@ -567,22 +510,32 @@ fun PlansScreen(
         }
     }
 
-    // Razorpay Order & Webhook Verification Modal
-    plansState.pendingPaymentOrder?.let { order ->
-        RazorpayOrderDialog(
-            order = order,
-            currencySymbol = currency,
-            busy = plansState.actionInProgress,
-            onCopyOrderId = { id -> copyValue("Razorpay Order ID", id) },
-            onVerifyPayment = { paymentId, signature ->
-                accountViewModel.submitPaymentVerification(
-                    purchaseType = order.purchaseType,
-                    orderId = order.razorpayOrderId.orEmpty(),
-                    paymentId = paymentId,
-                    signature = signature
+    // Post-Payment Verification Dialog (shown only after Razorpay returns so it never competes with CheckoutActivity)
+    if (plansState.isVerifyingPayment) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = {
+                Text(
+                    text = "Verifying Payment",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
                 )
             },
-            onDismiss = { accountViewModel.dismissPendingOrder() }
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    CircularProgressIndicator(strokeWidth = 2.8.dp, modifier = Modifier.size(34.dp))
+                    Text(
+                        text = "Confirming your Razorpay payment with the server...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {}
         )
     }
 }
@@ -724,7 +677,7 @@ private fun PlanCatalogCard(
                     text = when {
                         isCurrent -> "Current Active Plan"
                         plan.price <= 0.0 -> "Claim Free Plan"
-                        else -> "Subscribe • $currency${formatPrice(plan.price)}"
+                        else -> "Pay with Razorpay • $currency${formatPrice(plan.price)}"
                     },
                     fontWeight = FontWeight.Bold
                 )
@@ -789,120 +742,6 @@ private fun AddonPackCard(
             }
         }
     }
-}
-
-@Composable
-private fun RazorpayOrderDialog(
-    order: PurchaseInitResult,
-    currencySymbol: String,
-    busy: Boolean,
-    onCopyOrderId: (String) -> Unit,
-    onVerifyPayment: (paymentId: String, signature: String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var paymentId by remember { mutableStateOf("") }
-    var signature by remember { mutableStateOf("") }
-    val displayAmount = order.amountPaise / 100.0
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Razorpay Order Ready",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = order.itemName.ifBlank { "Order created on your backend server" },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Amount: $currencySymbol${formatPrice(displayAmount)} (${order.currency})",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Order: ${order.razorpayOrderId ?: "-"}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            order.razorpayOrderId?.let { oid ->
-                                IconButton(
-                                    onClick = { onCopyOrderId(oid) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy Order ID", modifier = Modifier.size(15.dp))
-                                }
-                            }
-                        }
-                        if (!order.razorpayKeyId.isNullOrBlank()) {
-                            Text(
-                                text = "Key: ${order.razorpayKeyId}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = "After completing Razorpay checkout, enter the payment ID and signature to verify via your server webhook:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                OutlinedTextField(
-                    value = paymentId,
-                    onValueChange = { paymentId = it },
-                    label = { Text("razorpay_payment_id") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = signature,
-                    onValueChange = { signature = it },
-                    label = { Text("razorpay_signature") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onVerifyPayment(paymentId.trim(), signature.trim()) },
-                enabled = !busy && paymentId.isNotBlank() && signature.isNotBlank()
-            ) {
-                Text(if (busy) "Verifying..." else "Verify Payment")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        }
-    )
 }
 
 private fun formatPrice(value: Double): String {

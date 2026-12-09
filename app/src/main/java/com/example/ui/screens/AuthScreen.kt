@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -52,14 +52,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.ui.components.StatusFeedbackDialog
 import com.example.ui.theme.AmberSpark
-import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.MintSignal
 import com.example.viewmodel.AuthMode
 import com.example.viewmodel.ServerAccountViewModel
@@ -72,8 +73,7 @@ fun AuthScreen(
 ) {
     val authState by accountViewModel.authState.collectAsStateWithLifecycle()
 
-    var serverUrl by remember(initialServerUrl) { mutableStateOf(initialServerUrl) }
-    var showServerUrlField by remember { mutableStateOf(false) }
+    val serverUrl = initialServerUrl
 
     // Login fields
     var loginIdentifier by remember { mutableStateOf("") }
@@ -117,7 +117,7 @@ fun AuthScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_studio_banner_1796521244681),
-                    contentDescription = "KeyCraft AI Banner",
+                    contentDescription = "Vooj keyBoard Banner",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -139,14 +139,14 @@ fun AuthScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_keycraft_icon_1796521244245),
-                        contentDescription = "KeyCraft AI App Icon",
+                        contentDescription = "Vooj keyBoard App Icon",
                         modifier = Modifier
                             .size(56.dp)
                             .clip(RoundedCornerShape(14.dp))
                     )
                     Column {
                         Text(
-                            text = "KeyCraft AI",
+                            text = "Vooj keyBoard",
                             style = MaterialTheme.typography.headlineMedium,
                             color = Color.White,
                             fontWeight = FontWeight.Bold
@@ -191,41 +191,7 @@ fun AuthScreen(
                 )
             }
 
-            // Status / Error / Dev Fallback OTP Banners
-            authState.errorMessage?.let { err ->
-                Surface(
-                    shape = RoundedCornerShape(13.dp),
-                    color = CoralAlert.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, CoralAlert.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CoralAlert,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
-                    )
-                }
-            }
-
-            authState.infoMessage?.let { msg ->
-                Surface(
-                    shape = RoundedCornerShape(13.dp),
-                    color = MintSignal.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, MintSignal.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MintSignal,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
-                    )
-                }
-            }
-
+            // Dev Fallback OTP Helper (tap to auto-fill)
             authState.devFallbackOtp?.let { otpCode ->
                 Surface(
                     shape = RoundedCornerShape(13.dp),
@@ -268,6 +234,11 @@ fun AuthScreen(
                                 onValueChange = { loginIdentifier = it },
                                 label = { Text("Username or Email") },
                                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    autoCorrectEnabled = false,
+                                    imeAction = ImeAction.Next
+                                ),
                                 singleLine = true,
                                 shape = RoundedCornerShape(13.dp),
                                 modifier = Modifier
@@ -288,6 +259,18 @@ fun AuthScreen(
                                     }
                                 },
                                 visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    autoCorrectEnabled = false,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (!authState.isLoading) {
+                                            accountViewModel.login(loginIdentifier, loginPassword, serverUrl)
+                                        }
+                                    }
+                                ),
                                 singleLine = true,
                                 shape = RoundedCornerShape(13.dp),
                                 modifier = Modifier
@@ -588,55 +571,23 @@ fun AuthScreen(
                     }
                 }
             }
-
-            // Server Endpoint Toggle (default: https://ai.vjpinfotech.in/api)
-            Surface(
-                onClick = { showServerUrlField = !showServerUrlField },
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.SettingsEthernet,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = "Server: $serverUrl",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = if (showServerUrlField) "Hide" else "Change",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = showServerUrlField) {
-                OutlinedTextField(
-                    value = serverUrl,
-                    onValueChange = { serverUrl = it },
-                    label = { Text("Backend Server API URL") },
-                    placeholder = { Text("https://ai.vjpinfotech.in/api") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(13.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("auth_server_url_input")
-                )
-            }
         }
+    }
+
+    val authError = authState.errorMessage
+    val authInfo = authState.infoMessage
+    if (!authError.isNullOrBlank()) {
+        StatusFeedbackDialog(
+            message = authError,
+            isError = true,
+            onDismiss = { accountViewModel.clearAuthMessages() }
+        )
+    } else if (!authInfo.isNullOrBlank()) {
+        StatusFeedbackDialog(
+            message = authInfo,
+            isError = false,
+            onDismiss = { accountViewModel.clearAuthMessages() }
+        )
     }
 }
 

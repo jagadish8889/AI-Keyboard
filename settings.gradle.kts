@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "KeyCraft AI"
+rootProject.name = "Vooj keyBoard"
 
 include(":app")

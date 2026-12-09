@@ -1,10 +1,17 @@
 package com.example
 
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.example.data.model.PurchaseInitResult
+import com.example.data.model.ServerUser
+import com.razorpay.Checkout
+import com.razorpay.PaymentData
+import com.razorpay.PaymentResultWithDataListener
+import org.json.JSONObject
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,12 +21,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -52,12 +62,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.components.StatusFeedbackDialog
 import com.example.ui.screens.AiChatScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.KeyboardWorkbenchScreen
@@ -81,7 +93,29 @@ enum class AppDestination(
     ACCOUNT("account_setup", "Account", Icons.Filled.ManageAccounts, Icons.Outlined.ManageAccounts)
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
+
+    private var activeAccountViewModel: ServerAccountViewModel? = null
+    private var activeCheckoutOrder: PurchaseInitResult? = null
+    private var lastLaunchedOrderId: String? = null
+    private var checkoutLaunched: Boolean = false
+
+    override fun onResume() {
+        super.onResume()
+        if (checkoutLaunched && activeCheckoutOrder != null) {
+            window.decorView.postDelayed({
+                if (checkoutLaunched && activeCheckoutOrder != null && !isFinishing && !isDestroyed) {
+                    checkoutLaunched = false
+                    activeCheckoutOrder = null
+                    lastLaunchedOrderId = null
+                    activeAccountViewModel?.onRazorpayPaymentError(
+                        "Payment window closed before completion. Please try again."
+                    )
+                }
+            }, 700L)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -90,9 +124,29 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: KeyCraftViewModel = viewModel()
             val accountViewModel: ServerAccountViewModel = viewModel()
+            activeAccountViewModel = accountViewModel
+
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
             val authState by accountViewModel.authState.collectAsStateWithLifecycle()
             val plansState by accountViewModel.plansState.collectAsStateWithLifecycle()
+
+            val pendingOrder = plansState.pendingPaymentOrder
+            LaunchedEffect(pendingOrder?.razorpayOrderId) {
+                if (pendingOrder != null && pendingOrder.requiresPayment) {
+                    val orderId = pendingOrder.razorpayOrderId?.trim().orEmpty()
+                    if (orderId.isNotBlank() && orderId != lastLaunchedOrderId) {
+                        lastLaunchedOrderId = orderId
+                        val fallbackKey = plansState.catalog?.razorpayKeyId.orEmpty()
+                        launchRazorpayCheckout(
+                            order = pendingOrder,
+                            fallbackKeyId = fallbackKey,
+                            user = authState.currentUser
+                        )
+                    }
+                } else {
+                    lastLaunchedOrderId = null
+                }
+            }
 
             val themeEditor = plansState.overview?.themeEditor ?: authState.currentUser?.themeEditor
             val currentPlan = plansState.overview?.currentPlan
@@ -111,7 +165,6 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 viewModel.aiUsageEvents.collect {
                     accountViewModel.refreshUserQuota()
-                    accountViewModel.refreshServerHistory()
                 }
             }
 
@@ -122,13 +175,16 @@ class MainActivity : ComponentActivity() {
                     }
                     !authState.isAuthenticated -> {
                         Scaffold(
-                            contentWindowInsets = WindowInsets.safeDrawing,
+                            contentWindowInsets = WindowInsets.systemBars,
                             containerColor = MaterialTheme.colorScheme.background
                         ) { innerPadding ->
                             AuthScreen(
                                 accountViewModel = accountViewModel,
                                 initialServerUrl = prefs.customBackendBaseUrl,
-                                modifier = Modifier.padding(innerPadding)
+                                modifier = Modifier
+                                    .padding(innerPadding)
+                                    .consumeWindowInsets(innerPadding)
+                                    .imePadding()
                             )
                         }
                     }
@@ -141,6 +197,111 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun launchRazorpayCheckout(
+        order: PurchaseInitResult,
+        fallbackKeyId: String,
+        user: ServerUser?
+    ) {
+        val orderId = order.razorpayOrderId?.trim().orEmpty()
+        val keyId = order.razorpayKeyId?.trim().orEmpty().ifBlank { fallbackKeyId.trim() }
+        if (orderId.isBlank() || keyId.isBlank() || order.amountPaise <= 0) {
+            activeCheckoutOrder = null
+            lastLaunchedOrderId = null
+            activeAccountViewModel?.onRazorpayPaymentError(
+                "Payment gateway details are missing from the server. Check Razorpay Key ID on your server."
+            )
+            return
+        }
+
+        activeCheckoutOrder = order
+        val options = JSONObject().apply {
+            put("name", "Vooj keyBoard")
+            put("description", order.itemName.ifBlank { "Vooj keyBoard Subscription" })
+            put("order_id", orderId)
+            put("currency", order.currency.ifBlank { "INR" })
+            put("amount", order.amountPaise.toString())
+            put("send_sms_hash", false)
+            put("theme", JSONObject().apply { put("color", "#0EA5E9") })
+            put("retry", JSONObject().apply {
+                put("enabled", true)
+                put("max_count", 2)
+            })
+            val prefill = JSONObject()
+            val email = user?.email?.trim().orEmpty()
+            if (email.isNotBlank()) prefill.put("email", email)
+            val name = user?.displayName?.trim().orEmpty().ifBlank { user?.username.orEmpty() }
+            if (name.isNotBlank()) prefill.put("name", name)
+            if (prefill.length() > 0) put("prefill", prefill)
+        }
+
+        window.decorView.post {
+            if (isFinishing || isDestroyed) return@post
+            try {
+                checkoutLaunched = true
+                val checkout = Checkout()
+                checkout.setKeyID(keyId)
+                checkout.open(this, options)
+            } catch (e: Exception) {
+                Log.e("KeyCraftCheckout", "Failed to launch Razorpay Checkout", e)
+                checkoutLaunched = false
+                activeCheckoutOrder = null
+                lastLaunchedOrderId = null
+                activeAccountViewModel?.onRazorpayPaymentError(
+                    e.localizedMessage ?: "Could not open Razorpay payment gateway."
+                )
+            }
+        }
+    }
+
+    override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
+        checkoutLaunched = false
+        val order = activeCheckoutOrder ?: activeAccountViewModel?.plansState?.value?.pendingPaymentOrder
+        activeCheckoutOrder = null
+        lastLaunchedOrderId = null
+
+        val orderId = paymentData?.orderId?.trim().takeUnless { it.isNullOrBlank() }
+            ?: order?.razorpayOrderId?.trim().orEmpty()
+        val paymentId = paymentData?.paymentId?.trim().takeUnless { it.isNullOrBlank() }
+            ?: razorpayPaymentId?.trim().orEmpty()
+        val signature = paymentData?.signature?.trim().orEmpty()
+        val purchaseType = order?.purchaseType ?: "plan"
+
+        activeAccountViewModel?.submitPaymentVerification(
+            purchaseType = purchaseType,
+            orderId = orderId,
+            paymentId = paymentId,
+            signature = signature
+        )
+    }
+
+    override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
+        checkoutLaunched = false
+        activeCheckoutOrder = null
+        lastLaunchedOrderId = null
+
+        val message = parseRazorpayErrorMessage(code, response)
+        activeAccountViewModel?.onRazorpayPaymentError(message)
+    }
+
+    private fun parseRazorpayErrorMessage(code: Int, rawResponse: String?): String {
+        if (code == Checkout.PAYMENT_CANCELED) {
+            return "Payment cancelled. You can try again anytime."
+        }
+        val text = rawResponse?.trim().orEmpty()
+        if (text.startsWith("{")) {
+            try {
+                val root = JSONObject(text)
+                val err = root.optJSONObject("error") ?: root
+                val desc = err.optString("description").trim()
+                if (desc.isNotBlank()) return desc
+                val reason = err.optString("reason").trim()
+                if (reason.isNotBlank()) return reason
+            } catch (_: Exception) {
+            }
+        }
+        return if (text.isNotBlank()) text else "Payment could not be completed (code $code)."
     }
 }
 
@@ -158,14 +319,14 @@ private fun SessionLoadingSplash() {
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_keycraft_icon_1796521244245),
-                contentDescription = "KeyCraft AI",
+                contentDescription = "Vooj keyBoard",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(72.dp)
                     .clip(RoundedCornerShape(20.dp))
             )
             Text(
-                text = "KeyCraft AI",
+                text = "Vooj keyBoard",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground
@@ -194,18 +355,22 @@ private fun KeyCraftAppRoot(
         }
     }
 
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 680.dp
 
         if (useNavRail) {
             Scaffold(
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = WindowInsets.systemBars,
                 containerColor = MaterialTheme.colorScheme.background
             ) { innerPadding ->
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
+                        .imePadding()
                 ) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
@@ -240,26 +405,28 @@ private fun KeyCraftAppRoot(
             }
         } else {
             Scaffold(
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = WindowInsets.systemBars,
                 containerColor = MaterialTheme.colorScheme.background,
                 bottomBar = {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ) {
-                        AppDestination.entries.forEach { dest ->
-                            val selected = currentTab == dest
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentTab = dest },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
-                                    )
-                                },
-                                label = { Text(dest.label) },
-                                modifier = Modifier.testTag("nav_${dest.route}")
-                            )
+                    if (!isImeVisible) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ) {
+                            AppDestination.entries.forEach { dest ->
+                                val selected = currentTab == dest
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { currentTab = dest },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = dest.label
+                                        )
+                                    },
+                                    label = { Text(dest.label) },
+                                    modifier = Modifier.testTag("nav_${dest.route}")
+                                )
+                            }
                         }
                     }
                 }
@@ -268,6 +435,8 @@ private fun KeyCraftAppRoot(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
+                        .imePadding()
                 ) {
                     DestinationContent(
                         currentTab = currentTab,
@@ -277,6 +446,25 @@ private fun KeyCraftAppRoot(
                     )
                 }
             }
+        }
+    }
+
+    val plansState by accountViewModel.plansState.collectAsStateWithLifecycle()
+    if (!plansState.isVerifyingPayment && plansState.pendingPaymentOrder == null) {
+        val errorMsg = plansState.errorMessage
+        val successMsg = plansState.statusMessage
+        if (!errorMsg.isNullOrBlank()) {
+            StatusFeedbackDialog(
+                message = errorMsg,
+                isError = true,
+                onDismiss = { accountViewModel.clearPlansFeedback() }
+            )
+        } else if (!successMsg.isNullOrBlank()) {
+            StatusFeedbackDialog(
+                message = successMsg,
+                isError = false,
+                onDismiss = { accountViewModel.clearPlansFeedback() }
+            )
         }
     }
 }

@@ -51,6 +51,11 @@ class PhpServerAiKeyboardGateway(
     private val api: VjpBackendClient
 ) : AiKeyboardGateway {
 
+    private companion object {
+        const val VJP_AI_SCOPE_PROMPT =
+            "You are VJP AI, built only for grammar fixes, tone changes, and sentence formation. Reply concisely in natural human typing with no examples. For any unrelated topic, reply only: \"I am VJP AI, here to assist you with grammar, tone change, and sentence formation only.\""
+    }
+
     override suspend fun streamTransform(
         request: AiTransformRequestDto,
         onDelta: (accumulated: String) -> Unit
@@ -62,11 +67,11 @@ class PhpServerAiKeyboardGateway(
             AiAction.TONE_CHANGE -> {
                 val toneArg = request.tone?.let { tone ->
                     if (tone.isCustom) {
-                        "${tone.name}: ${tone.promptInstruction}".take(100)
+                        "${tone.name}: ${tone.promptInstruction.trim()}. Human typing.".take(100)
                     } else {
-                        tone.name.lowercase()
+                        "${tone.name.lowercase()}, human typing".take(100)
                     }
-                } ?: "friendly"
+                } ?: "friendly, human typing"
                 api.aiTone(text = text, tone = toneArg, language = "en")
             }
 
@@ -79,24 +84,24 @@ class PhpServerAiKeyboardGateway(
 
             AiAction.ASK_AI -> {
                 val query = request.customPrompt?.takeIf { it.isNotBlank() } ?: text
-                val prompt = if (text.isNotBlank() && !request.customPrompt.isNullOrBlank()) {
-                    "Question: $query\n\nContext draft: $text"
+                val prompt = if (text.isNotBlank() && !request.customPrompt.isNullOrBlank() && text != query) {
+                    "$query\n$text"
                 } else {
                     query
                 }
                 api.aiChat(
                     message = prompt,
-                    assistantType = "general_assistant",
-                    systemPrompt = "You are KeyCraft AI inside a mobile keyboard. Return a concise, directly usable response.",
+                    assistantType = "",
+                    systemPrompt = VJP_AI_SCOPE_PROMPT,
                     history = emptyList()
                 )
             }
 
             AiAction.CONTINUE_WRITING -> {
                 api.aiChat(
-                    message = "Continue writing seamlessly from the end of this text (return the full original text followed by 2-3 matching sentences):\n\n$text",
+                    message = "Continue naturally (1-2 sentences, human typing):\n$text",
                     assistantType = "writing_assistant",
-                    systemPrompt = "You are a writing continuation assistant. Return only the continued text with no commentary.",
+                    systemPrompt = "Continue like a real human typing. Output only text, no examples.",
                     history = emptyList()
                 )
             }
@@ -107,9 +112,9 @@ class PhpServerAiKeyboardGateway(
 
             AiAction.EMAIL_WRITING -> {
                 api.aiChat(
-                    message = "Write a complete, polished email with Subject line, greeting, body, and sign-off based on:\n\n$text",
+                    message = "Short human-typed email (Subject + body):\n$text",
                     assistantType = "email_assistant",
-                    systemPrompt = "You are an email writing assistant. Draft concise, professional emails ready to send.",
+                    systemPrompt = "Write a concise human-typed email. No fluff or examples.",
                     history = emptyList()
                 )
             }
@@ -132,40 +137,17 @@ class PhpServerAiKeyboardGateway(
         draftHint: String
     ): List<SmartReplyOption> {
         val messagePayload = if (draftHint.isNotBlank() && incomingMessage != draftHint) {
-            "$incomingMessage\n(My intent: $draftHint)"
+            "$incomingMessage (intent: $draftHint)"
         } else {
             incomingMessage
         }
 
-        // Primary reply via /api/reply.php
+        // Single concise server call to keep token usage minimal
         val primaryReply = api.aiReply(message = messagePayload, language = "en").trim()
-        val options = mutableListOf<SmartReplyOption>()
-        if (primaryReply.isNotBlank()) {
-            options.add(SmartReplyOption(styleLabel = "Smart Reply", replyText = primaryReply))
-        }
-
-        // Also provide a Polite & a Short/Direct variation in parallel if primary succeeded
-        if (primaryReply.isNotBlank()) {
-            val extras = coroutineScope {
-                val politeJob = async {
-                    runCatching { api.aiTone(primaryReply, "polite", "en").trim() }.getOrNull()
-                }
-                val shortJob = async {
-                    runCatching { api.aiShorten(primaryReply).trim() }.getOrNull()
-                }
-                listOfNotNull(
-                    politeJob.await()?.takeIf { it.isNotBlank() && it != primaryReply }
-                        ?.let { SmartReplyOption("Polite", it) },
-                    shortJob.await()?.takeIf { it.isNotBlank() && it != primaryReply }
-                        ?.let { SmartReplyOption("Brief", it) }
-                )
-            }
-            options.addAll(extras)
-        }
-
-        return options.ifEmpty {
+        if (primaryReply.isBlank()) {
             throw IllegalStateException("No reply suggestions returned by server.")
         }
+        return listOf(SmartReplyOption(styleLabel = "Reply", replyText = primaryReply))
     }
 
     override suspend fun multiTranslate(
@@ -173,7 +155,7 @@ class PhpServerAiKeyboardGateway(
     ): MultiTranslateResponse = coroutineScope {
         val items = request.targetLanguages.map { lang ->
             async {
-                val targetName = "${lang.languageName} (${lang.countryName})"
+                val targetName = lang.languageName
                 val translated = api.aiTranslate(
                     text = request.text,
                     sourceLang = "auto",
@@ -202,18 +184,11 @@ class PhpServerAiKeyboardGateway(
         userMessage: String,
         onDelta: (accumulated: String) -> Unit
     ): String {
-        val mappedAssistantType = when (persona) {
-            ChatPersona.EMAIL_PRO -> "email_assistant"
-            ChatPersona.WRITING_COACH -> "english_teacher"
-            ChatPersona.LANGUAGE_TUTOR -> "english_teacher"
-            ChatPersona.CODE_HELPER -> "coding_assistant"
-            ChatPersona.ASSISTANT, ChatPersona.SOCIAL_CREATOR -> ""
-        }
         val reply = api.aiChat(
             message = userMessage,
-            assistantType = mappedAssistantType,
-            systemPrompt = persona.systemPrompt,
-            history = history
+            assistantType = "",
+            systemPrompt = persona.systemPrompt.ifBlank { VJP_AI_SCOPE_PROMPT },
+            history = history.takeLast(4)
         ).trim()
         if (reply.isEmpty()) {
             throw IllegalStateException("Server returned an empty chat reply.")
@@ -231,8 +206,8 @@ class PhpServerAiKeyboardGateway(
         val reply = api.aiChat(
             message = userMessage,
             assistantType = assistantId,
-            systemPrompt = systemPrompt,
-            history = history
+            systemPrompt = VJP_AI_SCOPE_PROMPT,
+            history = history.takeLast(4)
         ).trim()
         if (reply.isEmpty()) {
             throw IllegalStateException("Server returned an empty chat reply.")

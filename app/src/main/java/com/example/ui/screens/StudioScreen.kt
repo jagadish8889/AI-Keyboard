@@ -92,7 +92,7 @@ fun StudioScreen(
 
     fun copyText(text: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("KeyCraft AI", text))
+        clipboard.setPrimaryClip(ClipData.newPlainText("Vooj keyBoard", text))
         Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
     }
 
@@ -111,7 +111,7 @@ fun StudioScreen(
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_studio_banner_1796521244681),
-                contentDescription = "KeyCraft AI Studio Banner",
+                contentDescription = "Vooj keyBoard Studio Banner",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )

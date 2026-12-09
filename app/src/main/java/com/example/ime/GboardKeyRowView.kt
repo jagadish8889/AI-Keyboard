@@ -6,46 +6,45 @@ import android.view.ViewGroup
 import kotlin.math.roundToInt
 
 /**
- * Pixel-exact Gboard-style keyboard row container.
+ * Pixel-exact, ZERO-DEAD-ZONE Gboard-style keyboard row container.
  *
- * Unlike LinearLayout (where per-child margins distort weighted widths across rows),
- * this ViewGroup divides the full row width into [totalUnits] equal slots (10.0f for QWERTY)
- * and places every key inside `[startUnit * u + halfGap, endUnit * u - halfGap]`.
- * Result:
- * - Every letter key across Row 1, Row 2, and Row 3 has the EXACT same pixel width.
- * - Row 2 (a..l) sits centered in the exact half-key valleys of Row 1.
- * - Shift/?123 and Backspace/Enter align pixel-for-pixel vertically.
+ * Every key child fills 100% of its virtual cell `[startUnit * u, endUnit * u]` edge-to-edge
+ * AND 100% of the full row height (including vertical spacing) so there are ZERO dead touch pixels
+ * between adjacent keys or between rows. The visual gaps (2.5dp horizontal, 4dp vertical) are
+ * drawn via InsetDrawable + inner padding on each keycap.
+ *
+ * Motion event splitting is enabled so fast two-thumb typing registers simultaneous overlapping
+ * finger presses without dropping keys.
  */
 class GboardKeyRowView(
     context: Context,
     private val rowHeightPx: Int,
-    private val horizontalGapPx: Int,
     private val verticalPaddingTopPx: Int,
     private val verticalPaddingBottomPx: Int,
     private val totalUnits: Float = 10.0f
 ) : ViewGroup(context) {
 
+    init {
+        isMotionEventSplittingEnabled = true
+        clipChildren = false
+        clipToPadding = false
+    }
+
     class KeySlotParams(
         val startUnit: Float,
-        val spanUnits: Float,
-        val extraLeftInsetPx: Int = 0,
-        val extraRightInsetPx: Int = 0
+        val spanUnits: Float
     ) : LayoutParams(MATCH_PARENT, MATCH_PARENT)
 
     fun addKey(
         view: View,
         startUnit: Float,
-        spanUnits: Float,
-        extraLeftInsetPx: Int = 0,
-        extraRightInsetPx: Int = 0
+        spanUnits: Float
     ) {
         addView(
             view,
             KeySlotParams(
                 startUnit = startUnit,
-                spanUnits = spanUnits,
-                extraLeftInsetPx = extraLeftInsetPx,
-                extraRightInsetPx = extraRightInsetPx
+                spanUnits = spanUnits
             )
         )
     }
@@ -54,15 +53,15 @@ class GboardKeyRowView(
         val totalWidth = MeasureSpec.getSize(widthMeasureSpec)
         val availableWidth = (totalWidth - paddingLeft - paddingRight).coerceAtLeast(1)
         val unitPx = availableWidth.toFloat() / totalUnits.coerceAtLeast(0.1f)
-        val halfGap = horizontalGapPx / 2f
-        val childHeightSpec = MeasureSpec.makeMeasureSpec(rowHeightPx, MeasureSpec.EXACTLY)
+        val fullRowHeight = rowHeightPx + verticalPaddingTopPx + verticalPaddingBottomPx
+        val childHeightSpec = MeasureSpec.makeMeasureSpec(fullRowHeight, MeasureSpec.EXACTLY)
 
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             if (child.visibility == View.GONE) continue
             val lp = child.layoutParams as? KeySlotParams ?: continue
-            val left = (lp.startUnit * unitPx + halfGap + lp.extraLeftInsetPx).roundToInt()
-            val right = ((lp.startUnit + lp.spanUnits) * unitPx - halfGap - lp.extraRightInsetPx).roundToInt()
+            val left = (lp.startUnit * unitPx).roundToInt()
+            val right = ((lp.startUnit + lp.spanUnits) * unitPx).roundToInt()
             val childWidth = (right - left).coerceAtLeast(1)
             child.measure(
                 MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
@@ -70,26 +69,21 @@ class GboardKeyRowView(
             )
         }
 
-        setMeasuredDimension(
-            totalWidth,
-            rowHeightPx + verticalPaddingTopPx + verticalPaddingBottomPx
-        )
+        setMeasuredDimension(totalWidth, fullRowHeight)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val availableWidth = (r - l - paddingLeft - paddingRight).coerceAtLeast(1)
         val unitPx = availableWidth.toFloat() / totalUnits.coerceAtLeast(0.1f)
-        val halfGap = horizontalGapPx / 2f
-        val top = verticalPaddingTopPx
-        val bottom = top + rowHeightPx
+        val fullRowHeight = rowHeightPx + verticalPaddingTopPx + verticalPaddingBottomPx
 
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             if (child.visibility == View.GONE) continue
             val lp = child.layoutParams as? KeySlotParams ?: continue
-            val left = paddingLeft + (lp.startUnit * unitPx + halfGap + lp.extraLeftInsetPx).roundToInt()
-            val right = paddingLeft + ((lp.startUnit + lp.spanUnits) * unitPx - halfGap - lp.extraRightInsetPx).roundToInt()
-            child.layout(left, top, right.coerceAtLeast(left + 1), bottom)
+            val left = paddingLeft + (lp.startUnit * unitPx).roundToInt()
+            val right = paddingLeft + ((lp.startUnit + lp.spanUnits) * unitPx).roundToInt()
+            child.layout(left, 0, right.coerceAtLeast(left + 1), fullRowHeight)
         }
     }
 }
@@ -103,6 +97,10 @@ class ImeRootLayout(context: Context) : ViewGroup(context) {
     var backgroundLayer: View? = null
     var scrimLayer: View? = null
     var contentLayer: View? = null
+
+    init {
+        isMotionEventSplittingEnabled = true
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)

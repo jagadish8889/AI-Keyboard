@@ -9,7 +9,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,7 +55,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +66,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -868,6 +878,7 @@ private fun QwertyKeysDeck(
                 keyAlpha = keyAlpha,
                 accentColor = accentColor,
                 heightDp = keyH,
+                repeatOnHold = true,
                 modifier = Modifier.weight(1.5f),
                 testTag = "key_backspace",
                 onClick = onBackspaceTap
@@ -1030,7 +1041,7 @@ private fun SymbolsKeysDeck(
             listOf("*", "\"", "'", ":", ";", "!", "?").forEach { s ->
                 KeyCapButton(s, theme, keyShape, Modifier.weight(1f), keyAlpha, keyTextColor, accentColor, heightDp = keyH, fontSizeSp = symSp) { onKeyTap(s) }
             }
-            SpecialIconKey(theme = theme, keyShape = keyShape, keyAlpha = keyAlpha, accentColor = accentColor, heightDp = keyH, modifier = Modifier.weight(1.5f), testTag = "sym_backspace", onClick = onBackspaceTap) {
+            SpecialIconKey(theme = theme, keyShape = keyShape, keyAlpha = keyAlpha, accentColor = accentColor, heightDp = keyH, repeatOnHold = true, modifier = Modifier.weight(1.5f), testTag = "sym_backspace", onClick = onBackspaceTap) {
                 Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", tint = keyTextColor, modifier = Modifier.size(20.dp))
             }
         }
@@ -1090,7 +1101,7 @@ private fun NumpadKeysDeck(
             KeyCapButton("1", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("1") }
             KeyCapButton("2", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("2") }
             KeyCapButton("3", theme, keyShape, Modifier.weight(2.1f), keyAlpha, keyTextColor, accentColor, heightDp = rowH, fontSizeSp = digitSp) { onKeyTap("3") }
-            SpecialIconKey(theme = theme, keyShape = keyShape, keyAlpha = keyAlpha, accentColor = accentColor, heightDp = rowH, modifier = Modifier.weight(1.35f), testTag = "numpad_backspace", onClick = onBackspaceTap) {
+            SpecialIconKey(theme = theme, keyShape = keyShape, keyAlpha = keyAlpha, accentColor = accentColor, heightDp = rowH, repeatOnHold = true, modifier = Modifier.weight(1.35f), testTag = "numpad_backspace", onClick = onBackspaceTap) {
                 Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", tint = keyTextColor, modifier = Modifier.size(20.dp))
             }
         }
@@ -1266,6 +1277,7 @@ private fun EmojiDeck(
                 keyShape = keyShape,
                 accentColor = accentColor,
                 heightDp = bottomKeyH,
+                repeatOnHold = true,
                 modifier = Modifier.weight(1.5f),
                 testTag = "emoji_backspace",
                 onClick = onBackspaceTap
@@ -1435,35 +1447,78 @@ private fun SpecialIconKey(
     heightDp: Int = 43,
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
+    repeatOnHold: Boolean = false,
     testTag: String,
     onClick: () -> Unit,
     icon: @Composable () -> Unit
 ) {
+    var pressed by remember { mutableStateOf(false) }
+    val latestOnClick by rememberUpdatedState(onClick)
+    val scope = rememberCoroutineScope()
+
     val bgColor = when {
         highlighted -> accentColor.copy(alpha = 0.26f)
+        pressed -> accentColor.copy(alpha = 0.22f)
         keyShape.isBorderless -> Color.Transparent
         keyShape.isOutlineOnly -> Color.Transparent
         else -> theme.keySpecialBg.copy(alpha = keyAlpha)
     }
     val borderStroke = when {
-        highlighted -> BorderStroke(1.dp, accentColor.copy(alpha = 0.8f))
+        highlighted || pressed -> BorderStroke(1.dp, accentColor.copy(alpha = 0.8f))
         keyShape.isBorderless -> null
         keyShape.isOutlineOnly -> BorderStroke(1.2.dp, accentColor.copy(alpha = 0.7f))
         else -> BorderStroke(0.5.dp, theme.keyBorder.copy(alpha = 0.45f * keyAlpha.coerceAtLeast(0.4f)))
     }
     val cornerRadius = if (keyShape == KeyShapeStyle.ROUNDED) 6.dp else keyShape.cornerRadiusDp.dp
 
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(cornerRadius),
-        color = bgColor,
-        border = borderStroke,
-        modifier = modifier
-            .height(heightDp.dp)
-            .testTag(testTag)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            icon()
+    if (repeatOnHold) {
+        Surface(
+            shape = RoundedCornerShape(cornerRadius),
+            color = bgColor,
+            border = borderStroke,
+            modifier = modifier
+                .height(heightDp.dp)
+                .testTag(testTag)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        pressed = true
+                        latestOnClick()
+                        val repeatJob = scope.launch {
+                            delay(300L)
+                            var ticks = 0
+                            while (true) {
+                                latestOnClick()
+                                ticks++
+                                delay(if (ticks >= 10) 38L else 52L)
+                            }
+                        }
+                        try {
+                            waitForUpOrCancellation()
+                        } finally {
+                            repeatJob.cancel()
+                            pressed = false
+                        }
+                    }
+                }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                icon()
+            }
+        }
+    } else {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(cornerRadius),
+            color = bgColor,
+            border = borderStroke,
+            modifier = modifier
+                .height(heightDp.dp)
+                .testTag(testTag)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                icon()
+            }
         }
     }
 }

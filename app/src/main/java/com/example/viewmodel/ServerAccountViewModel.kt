@@ -15,6 +15,7 @@ import com.example.data.model.ServerApiKey
 import com.example.data.model.ServerAssistant
 import com.example.data.model.ServerHistoryEntry
 import com.example.data.model.ServerUser
+import com.razorpay.Checkout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +48,7 @@ data class PlansUiState(
     val overview: MySubscriptionOverview? = null,
     val pendingPaymentOrder: PurchaseInitResult? = null,
     val actionInProgress: Boolean = false,
+    val isVerifyingPayment: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 )
@@ -192,6 +194,15 @@ class ServerAccountViewModel(application: Application) : AndroidViewModel(applic
                 refreshDashboardData()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: ServerApiException) {
+                if (e.statusCode in 400..499) {
+                    Log.w(TAG, "Login rejected (${e.statusCode}): ${e.message}")
+                } else {
+                    Log.e(TAG, "Login server error (${e.statusCode})", e)
+                }
+                _authState.update {
+                    it.copy(isLoading = false, errorMessage = e.message.ifBlank { "Login failed." })
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Login failed", e)
                 _authState.update {
@@ -361,6 +372,10 @@ class ServerAccountViewModel(application: Application) : AndroidViewModel(applic
 
     fun logout() {
         viewModelScope.launch {
+            try {
+                Checkout.clearUserData(getApplication())
+            } catch (_: Exception) {
+            }
             prefsRepo.clearSession()
             _authState.value = AuthUiState(isCheckingSession = false, isAuthenticated = false)
             _plansState.value = PlansUiState()
@@ -435,7 +450,7 @@ class ServerAccountViewModel(application: Application) : AndroidViewModel(applic
                     it.copy(
                         actionInProgress = false,
                         pendingPaymentOrder = if (res.requiresPayment) res else null,
-                        statusMessage = res.message
+                        statusMessage = if (res.requiresPayment) null else res.message
                     )
                 }
                 if (!res.requiresPayment) {
@@ -460,7 +475,7 @@ class ServerAccountViewModel(application: Application) : AndroidViewModel(applic
                     it.copy(
                         actionInProgress = false,
                         pendingPaymentOrder = if (res.requiresPayment) res else null,
-                        statusMessage = res.message
+                        statusMessage = if (res.requiresPayment) null else res.message
                     )
                 }
                 if (!res.requiresPayment) {
@@ -485,7 +500,7 @@ class ServerAccountViewModel(application: Application) : AndroidViewModel(applic
                     it.copy(
                         actionInProgress = false,
                         pendingPaymentOrder = if (res.requiresPayment) res else null,
-                        statusMessage = res.message
+                        statusMessage = if (res.requiresPayment) null else res.message
                     )
                 }
                 if (!res.requiresPayment) {
@@ -507,30 +522,73 @@ class ServerAccountViewModel(application: Application) : AndroidViewModel(applic
         paymentId: String,
         signature: String
     ) {
+        if (orderId.isBlank() || paymentId.isBlank() || signature.isBlank()) {
+            _plansState.update {
+                it.copy(
+                    actionInProgress = false,
+                    isVerifyingPayment = false,
+                    pendingPaymentOrder = null,
+                    errorMessage = "Incomplete payment confirmation received from Razorpay."
+                )
+            }
+            return
+        }
         viewModelScope.launch {
-            _plansState.update { it.copy(actionInProgress = true, errorMessage = null) }
+            _plansState.update {
+                it.copy(
+                    actionInProgress = true,
+                    isVerifyingPayment = true,
+                    errorMessage = null,
+                    statusMessage = "Verifying payment with server..."
+                )
+            }
             try {
                 val msg = api.verifyPaymentWebhook(purchaseType, orderId, paymentId, signature)
                 _plansState.update {
                     it.copy(
                         actionInProgress = false,
+                        isVerifyingPayment = false,
                         pendingPaymentOrder = null,
                         statusMessage = msg
                     )
                 }
                 refreshPlansAndSubscription()
+                refreshUserQuota()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _plansState.update {
-                    it.copy(actionInProgress = false, errorMessage = e.localizedMessage ?: "Payment verification failed.")
+                    it.copy(
+                        actionInProgress = false,
+                        isVerifyingPayment = false,
+                        pendingPaymentOrder = null,
+                        errorMessage = e.localizedMessage ?: "Payment verification failed."
+                    )
                 }
             }
         }
     }
 
+    fun onRazorpayPaymentError(message: String) {
+        _plansState.update {
+            it.copy(
+                actionInProgress = false,
+                isVerifyingPayment = false,
+                pendingPaymentOrder = null,
+                statusMessage = null,
+                errorMessage = message
+            )
+        }
+    }
+
     fun dismissPendingOrder() {
-        _plansState.update { it.copy(pendingPaymentOrder = null) }
+        _plansState.update {
+            it.copy(pendingPaymentOrder = null, actionInProgress = false, isVerifyingPayment = false)
+        }
+    }
+
+    fun clearPlansFeedback() {
+        _plansState.update { it.copy(statusMessage = null, errorMessage = null) }
     }
 
     fun refreshAssistants() {

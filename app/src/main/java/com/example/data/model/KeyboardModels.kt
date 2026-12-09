@@ -116,92 +116,92 @@ object BuiltInTones {
             id = "polite",
             name = "Polite",
             emoji = "🙏",
-            description = "Courteous, warm & respectful",
-            promptInstruction = "Rewrite in a polite, courteous, and respectful tone."
+            description = "Courteous & respectful",
+            promptInstruction = "Rewrite politely like a real human typing."
         ),
         ToneOption(
             id = "professional",
             name = "Professional",
             emoji = "💼",
-            description = "Polished, clear & workplace-ready",
-            promptInstruction = "Rewrite in a polished, clear, and professional workplace tone."
+            description = "Clear & workplace-ready",
+            promptInstruction = "Rewrite professionally like a real human typing."
         ),
         ToneOption(
             id = "business",
             name = "Business",
             emoji = "📊",
-            description = "Executive, concise & results-driven",
-            promptInstruction = "Rewrite in a crisp, executive business tone focused on clarity and action."
+            description = "Concise & action-focused",
+            promptInstruction = "Rewrite in brief business style like a human typing."
         ),
         ToneOption(
             id = "academic",
             name = "Academic",
             emoji = "🎓",
-            description = "Scholarly, objective & formal",
-            promptInstruction = "Rewrite in a formal, objective, scholarly academic tone with precise vocabulary."
+            description = "Clear & formal",
+            promptInstruction = "Rewrite formally and clearly like a human typing."
         ),
         ToneOption(
             id = "confident",
             name = "Confident",
             emoji = "⚡",
-            description = "Assertive, decisive & self-assured",
-            promptInstruction = "Rewrite in a bold, assertive, confident, and decisive tone without being rude."
+            description = "Direct & self-assured",
+            promptInstruction = "Rewrite confidently like a real human typing."
         ),
         ToneOption(
             id = "friendly",
             name = "Friendly",
             emoji = "😊",
-            description = "Approachable, warm & conversational",
-            promptInstruction = "Rewrite in a warm, friendly, and naturally conversational tone."
+            description = "Warm & conversational",
+            promptInstruction = "Rewrite in a warm, casual human-typing tone."
         ),
         ToneOption(
             id = "happy",
             name = "Happy",
             emoji = "🌟",
-            description = "Upbeat, cheerful & enthusiastic",
-            promptInstruction = "Rewrite in a cheerful, joyful, enthusiastic, and upbeat tone."
+            description = "Upbeat & cheerful",
+            promptInstruction = "Rewrite cheerfully like a real human typing."
         ),
         ToneOption(
             id = "flirt",
             name = "Flirt",
             emoji = "😉",
-            description = "Playful, charming & lighthearted",
-            promptInstruction = "Rewrite in a playful, charming, tasteful flirty tone."
+            description = "Playful & light",
+            promptInstruction = "Rewrite playfully and lightly like a human typing."
         ),
         ToneOption(
             id = "romantic",
             name = "Romantic",
             emoji = "❤️",
-            description = "Affectionate, heartfelt & tender",
-            promptInstruction = "Rewrite in a tender, affectionate, heartfelt romantic tone."
+            description = "Warm & heartfelt",
+            promptInstruction = "Rewrite warmly and affectionately like a human typing."
         ),
         ToneOption(
             id = "sad",
             name = "Sad",
             emoji = "🌧️",
-            description = "Reflective, somber & empathetic",
-            promptInstruction = "Rewrite in a gentle, somber, melancholic, and emotionally reflective tone."
+            description = "Gentle & reflective",
+            promptInstruction = "Rewrite gently and thoughtfully like a human typing."
         ),
         ToneOption(
             id = "angry",
             name = "Angry",
             emoji = "🔥",
-            description = "Firm, frustrated & forceful",
-            promptInstruction = "Rewrite in a firm, stern, strongly frustrated tone while avoiding profanity or slurs."
+            description = "Firm & direct",
+            promptInstruction = "Rewrite firmly and directly like a human typing, no profanity."
         ),
         ToneOption(
             id = "sarcastic",
             name = "Sarcastic",
             emoji = "😏",
-            description = "Dry irony & deadpan humor",
-            promptInstruction = "Rewrite in a sharp, dryly sarcastic and ironic tone."
+            description = "Dry & ironic",
+            promptInstruction = "Rewrite with dry sarcasm like a real human typing."
         ),
         ToneOption(
             id = "witty",
             name = "Witty",
             emoji = "✨",
-            description = "Clever, sharp & playful wordplay",
-            promptInstruction = "Rewrite in a clever, sharp, and witty tone with smart phrasing."
+            description = "Clever & playful",
+            promptInstruction = "Rewrite cleverly and naturally like a human typing."
         )
     )
 }
@@ -269,75 +269,51 @@ enum class ChatPersona(
 ) {
     ASSISTANT(
         id = "assistant",
-        title = "AI Copilot",
+        title = "VJP AI",
         emoji = "✨",
-        subtitle = "Fast everyday writing, answers & brainstorming",
-        systemPrompt = "You are KeyCraft AI Copilot, a sharp, concise, helpful writing and productivity assistant integrated inside a smart mobile keyboard app. Give clear, directly usable answers.",
-        starterPrompts = listOf(
-            "Write a polite decline to a weekend event",
-            "Give me 5 punchy LinkedIn post hooks",
-            "Summarize how to prepare for a product demo"
-        )
+        subtitle = "Grammar, tone change & sentence formation",
+        systemPrompt = "You are VJP AI, built only for grammar fixes, tone changes, and sentence formation. Reply concisely in natural human typing with no examples. For any unrelated topic, reply only: \"I am VJP AI, here to assist you with grammar, tone change, and sentence formation only.\"",
+        starterPrompts = emptyList()
     ),
     WRITING_COACH(
         id = "writing_coach",
-        title = "Writing Coach",
+        title = "Grammar Fix",
         emoji = "✍️",
-        subtitle = "Style polish, clarity critiques & word upgrades",
-        systemPrompt = "You are an elite editor and writing coach. Help the user elevate clarity, rhythm, word choice, and persuasive impact while preserving their voice.",
-        starterPrompts = listOf(
-            "Rewrite this paragraph to sound more executive",
-            "Give me stronger synonyms for 'very good'",
-            "Check my message for passive voice"
-        )
+        subtitle = "Clean grammar & sentence polish",
+        systemPrompt = "You are VJP AI, built only for grammar fixes, tone changes, and sentence formation. Fix grammar concisely like a human typing, no examples. For unrelated topics, reply only: \"I am VJP AI, here to assist you with grammar, tone change, and sentence formation only.\"",
+        starterPrompts = emptyList()
     ),
     EMAIL_PRO(
         id = "email_pro",
-        title = "Email Architect",
-        emoji = "📧",
-        subtitle = "Cold outreach, follow-ups & client emails",
-        systemPrompt = "You are an executive email specialist. Draft crisp, high-response emails with compelling subject lines, clean structure, and clear calls to action.",
-        starterPrompts = listOf(
-            "Follow-up email after a job interview",
-            "Request a deadline extension professionally",
-            "Cold outreach to a potential SaaS partner"
-        )
+        title = "Tone Change",
+        emoji = "🎯",
+        subtitle = "Adjust tone naturally",
+        systemPrompt = "You are VJP AI, built only for grammar fixes, tone changes, and sentence formation. Rewrite the user's text in the requested tone like a human typing, no examples. For unrelated topics, reply only: \"I am VJP AI, here to assist you with grammar, tone change, and sentence formation only.\"",
+        starterPrompts = emptyList()
     ),
     LANGUAGE_TUTOR(
         id = "language_tutor",
-        title = "Polyglot Coach",
-        emoji = "🌍",
-        subtitle = "Natural idioms, cultural nuances & translations",
-        systemPrompt = "You are a multilingual native-level language coach. Translate naturally, explain cultural tone differences, and provide pronunciation tips when helpful.",
-        starterPrompts = listOf(
-            "How do I greet a client naturally in Arabic?",
-            "Translate 'Looking forward to meeting you' into German & Greek",
-            "Teach me 5 casual Danish travel phrases"
-        )
+        title = "Sentence Builder",
+        emoji = "📝",
+        subtitle = "Clear sentence formation",
+        systemPrompt = "You are VJP AI, built only for grammar fixes, tone changes, and sentence formation. Form natural, clear human-typed sentences with no examples. For unrelated topics, reply only: \"I am VJP AI, here to assist you with grammar, tone change, and sentence formation only.\"",
+        starterPrompts = emptyList()
     ),
     SOCIAL_CREATOR(
         id = "social_creator",
-        title = "Social Spark",
-        emoji = "🚀",
-        subtitle = "Captions, replies, witty comebacks & threads",
-        systemPrompt = "You are a witty social media and messaging strategist. Create catchy captions, engaging replies, and smart hooks tailored for mobile messaging.",
-        starterPrompts = listOf(
-            "Give me 3 witty replies to 'What are you up to?'",
-            "Write an Instagram caption for a coffee photo",
-            "Draft a fun product launch announcement"
-        )
+        title = "Polite Tone",
+        emoji = "😊",
+        subtitle = "Warm & polite rewrites",
+        systemPrompt = "You are VJP AI, built only for grammar fixes, tone changes, and sentence formation. Rewrite politely like a human typing, no examples. For unrelated topics, reply only: \"I am VJP AI, here to assist you with grammar, tone change, and sentence formation only.\"",
+        starterPrompts = emptyList()
     ),
     CODE_HELPER(
         id = "code_helper",
-        title = "Backend Dev",
-        emoji = "⚡",
-        subtitle = "API design, prompts, JSON contracts & code help",
-        systemPrompt = "You are a senior backend & mobile systems architect. Help the user design clean REST APIs, database schemas, prompt engineering templates, and server architecture.",
-        starterPrompts = listOf(
-            "Design a REST API contract for an AI keyboard backend",
-            "Best rate-limiting strategy for an AI rewrite endpoint",
-            "Write a JSON schema for multi-language translation responses"
-        )
+        title = "Formal Tone",
+        emoji = "💼",
+        subtitle = "Professional sentence rewrites",
+        systemPrompt = "You are VJP AI, built only for grammar fixes, tone changes, and sentence formation. Rewrite formally and clearly like a human typing, no examples. For unrelated topics, reply only: \"I am VJP AI, here to assist you with grammar, tone change, and sentence formation only.\"",
+        starterPrompts = emptyList()
     );
 
     companion object {
@@ -353,21 +329,21 @@ enum class ComposerMode(
 ) {
     CHAT_REPLY(
         label = "Chat Reply",
-        hint = "Type a message or tap AI -> Reply...",
-        sampleIncomingMessage = "Hey! Are we still on for the project review tomorrow morning? Let me know if we should push it to Thursday.",
-        sampleDraft = "hey sorry i was busy, can we maybe do thursday afternoon instead cuz tomorrow morning is packed for me"
+        hint = "Type your message here...",
+        sampleIncomingMessage = "",
+        sampleDraft = ""
     ),
     EMAIL_DRAFT(
         label = "Email",
-        hint = "Draft rough notes, then tap AI -> Email Writing...",
+        hint = "Type email notes, then tap Email Writing...",
         sampleIncomingMessage = "",
-        sampleDraft = "need to tell client sarah the beta app build is ready for testing, ask for feedback by friday and offer a quick call"
+        sampleDraft = ""
     ),
     FREE_NOTE(
         label = "Document",
         hint = "Write anything and try Grammar, Tone, or Translate...",
         sampleIncomingMessage = "",
-        sampleDraft = "Our new mobile keyboard brings instant AI assistance directly above your keys so you never have to switch apps while writing."
+        sampleDraft = ""
     )
 }
 

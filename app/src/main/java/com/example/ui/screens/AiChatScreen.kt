@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +27,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
@@ -35,6 +40,9 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -45,17 +53,23 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.ChatMessageEntity
 import com.example.data.model.ChatPersona
 import com.example.data.model.ServerAssistant
+import com.example.ui.components.StatusFeedbackDialog
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.LuminousIndigo
@@ -90,14 +105,16 @@ fun AiChatScreen(
     val messages by viewModel.activeChatMessages.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val context = LocalContext.current
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var showClearAllDialog by remember { mutableStateOf(false) }
 
     fun copyText(text: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("KeyCraft AI Chat", text))
+        clipboard.setPrimaryClip(ClipData.newPlainText("Vooj keyBoard Chat", text))
         Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
     }
 
-    LaunchedEffect(messages.size, chatState.streamingText) {
+    LaunchedEffect(messages.size, chatState.streamingText, isImeVisible) {
         val total = messages.size + if (chatState.isStreaming) 1 else 0
         if (total > 0) {
             listState.animateScrollToItem(total - 1)
@@ -115,73 +132,89 @@ fun AiChatScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val activeServer = chatState.activeServerAssistant
+            val serverDisplayTitle = activeServer?.let { srv ->
+                val icon = srv.icon.trim()
+                if (icon.isNotBlank() && srv.name.startsWith(icon)) srv.name
+                else if (icon.isNotBlank()) "$icon ${srv.name}"
+                else srv.name
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = serverDisplayTitle
+                        ?: "${chatState.activePersona.emoji} ${chatState.activePersona.title}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = activeServer?.description ?: chatState.activePersona.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     onClick = { viewModel.toggleThreadDrawer(true) },
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("chat_threads_button")
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.testTag("chat_threads_button")
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Icon(
                             Icons.Default.History,
-                            contentDescription = "Chat threads",
+                            contentDescription = "Chat history",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (threads.isNotEmpty()) "History (${threads.size})" else "History",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
-                val activeServer = chatState.activeServerAssistant
-                Column(modifier = Modifier.weight(1f, fill = false)) {
-                    Text(
-                        text = if (activeServer != null) "${activeServer.icon} ${activeServer.name}"
-                        else "${chatState.activePersona.emoji} ${chatState.activePersona.title}",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = activeServer?.description ?: chatState.activePersona.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
 
-            Surface(
-                onClick = { viewModel.createNewChatThread() },
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.testTag("chat_new_thread_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    onClick = { viewModel.createNewChatThread() },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.testTag("chat_new_thread_button")
                 ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = "New chat",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "New",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "New chat",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "New",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -208,14 +241,16 @@ fun AiChatScreen(
                         ),
                         modifier = Modifier.testTag("server_assistant_${assistant.id}")
                     ) {
+                        val icon = assistant.icon.trim().ifBlank { "✨" }
+                        val cleanName = assistant.name.removePrefix(icon).trim().ifBlank { assistant.name }
                         Row(
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Text(assistant.icon.ifBlank { "✨" }, fontSize = 14.sp)
+                            Text(icon, fontSize = 14.sp)
                             Text(
-                                text = assistant.name,
+                                text = cleanName,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface
@@ -262,23 +297,26 @@ fun AiChatScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = if (isImeVisible) 8.dp else 14.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(62.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Brush.linearGradient(listOf(ElectricCyan, LuminousIndigo))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(activeServer?.icon?.ifBlank { "✨" } ?: chatState.activePersona.emoji, fontSize = 28.sp)
+                if (!isImeVisible) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Brush.linearGradient(listOf(ElectricCyan, LuminousIndigo))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(activeServer?.icon?.ifBlank { "✨" } ?: chatState.activePersona.emoji, fontSize = 26.sp)
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
-                Spacer(Modifier.height(14.dp))
                 Text(
                     text = activeServer?.name ?: chatState.activePersona.title,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = if (isImeVisible) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -288,7 +326,7 @@ fun AiChatScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(if (isImeVisible) 8.dp else 18.dp))
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -380,49 +418,6 @@ fun AiChatScreen(
             }
         }
 
-        // Error Banner with Retry
-        chatState.errorMessage?.let { err ->
-            Surface(
-                color = CoralAlert.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, CoralAlert.copy(alpha = 0.45f)),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CoralAlert,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (chatState.lastFailedPrompt != null) {
-                        Surface(
-                            onClick = { viewModel.retryLastChatMessage() },
-                            shape = RoundedCornerShape(8.dp),
-                            color = CoralAlert.copy(alpha = 0.22f),
-                            modifier = Modifier.testTag("chat_retry_button")
-                        ) {
-                            Text(
-                                text = "Retry",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CoralAlert,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Slash Command Quick Pills
         Row(
             modifier = Modifier
@@ -459,8 +454,16 @@ fun AiChatScreen(
             OutlinedTextField(
                 value = chatState.inputText,
                 onValueChange = { viewModel.updateChatInput(it) },
-                placeholder = { Text("Ask AI or type /email, /reply, /translate...") },
+                placeholder = { Text("Enter text for grammar, tone, or sentence help...") },
                 maxLines = 4,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(
+                    onSend = {
+                        if (chatState.inputText.isNotBlank() && !chatState.isStreaming) {
+                            viewModel.sendChatMessage()
+                        }
+                    }
+                ),
                 shape = RoundedCornerShape(18.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -502,7 +505,24 @@ fun AiChatScreen(
         }
     }
 
-    // Chat Threads History Bottom Sheet
+    // Chat Error Popup
+    chatState.errorMessage?.let { err ->
+        StatusFeedbackDialog(
+            message = err,
+            isError = true,
+            title = "Chat Error",
+            actionLabel = if (chatState.lastFailedPrompt != null) "Retry" else null,
+            onAction = if (chatState.lastFailedPrompt != null) {
+                { viewModel.retryLastChatMessage() }
+            } else {
+                null
+            },
+            dismissLabel = "OK",
+            onDismiss = { viewModel.clearChatError() }
+        )
+    }
+
+    // Chat History Bottom Sheet (switch between chats, delete individual chats, or clear all)
     if (chatState.showThreadDrawer) {
         ModalBottomSheet(
             onDismissRequest = { viewModel.toggleThreadDrawer(false) },
@@ -519,30 +539,53 @@ fun AiChatScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Conversations (${threads.size})",
+                        text = "Chat History (${threads.size})",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
-                    Surface(
-                        onClick = { viewModel.createNewChatThread() },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primary
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "+ New Chat",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                        )
+                        if (threads.isNotEmpty()) {
+                            Surface(
+                                onClick = { showClearAllDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                color = CoralAlert.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, CoralAlert.copy(alpha = 0.45f)),
+                                modifier = Modifier.testTag("chat_history_clear_all_button")
+                            ) {
+                                Text(
+                                    text = "Clear All",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CoralAlert,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { viewModel.createNewChatThread() },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primary
+                        ) {
+                            Text(
+                                text = "+ New",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 if (threads.isEmpty()) {
                     Text(
-                        text = "No saved conversations yet. Send a message to start a thread.",
+                        text = "No chat history yet. Send a message to start your first conversation.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 20.dp)
+                        modifier = Modifier.padding(vertical = 24.dp)
                     )
                 } else {
                     LazyColumn(
@@ -571,26 +614,66 @@ fun AiChatScreen(
                                     Text(persona.emoji, fontSize = 20.sp)
                                     Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = thread.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (active) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                                ) {
+                                                    Text(
+                                                        text = "Active",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Text(
-                                            text = thread.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = thread.lastPreview,
+                                            text = thread.lastPreview.ifBlank { "Tap to open chat" },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    IconButton(onClick = { viewModel.deleteChatThread(thread.id) }) {
-                                        Icon(
-                                            Icons.Default.DeleteOutline,
-                                            contentDescription = "Delete thread",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    Spacer(Modifier.width(8.dp))
+                                    Surface(
+                                        onClick = { viewModel.deleteChatThread(thread.id) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = CoralAlert.copy(alpha = 0.12f),
+                                        modifier = Modifier.testTag("delete_chat_thread_${thread.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.DeleteOutline,
+                                                contentDescription = "Delete chat",
+                                                tint = CoralAlert,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Delete",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = CoralAlert,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -599,6 +682,32 @@ fun AiChatScreen(
                 }
             }
         }
+    }
+
+    if (showClearAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearAllDialog = false },
+            title = { Text("Delete All Chat History?", fontWeight = FontWeight.Bold) },
+            text = { Text("This will permanently remove all saved conversations from this device.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteAllChatThreads()
+                        showClearAllDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralAlert, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("confirm_clear_all_chats")
+                ) {
+                    Text("Delete All", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
